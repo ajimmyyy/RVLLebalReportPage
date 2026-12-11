@@ -1,0 +1,76 @@
+import Fastify from 'fastify';
+import { randomBytes } from 'node:crypto';
+import { mutate, fail } from './store.js';
+
+export function createApp({pool, verify, adminEmails, secureCookie=true}) {
+  const app=Fastify({bodyLimit:65536});
+  const sessions=new Map();
+  const streams=new Map();
+  const ttl=8*3600*1000;
+  const cookie=(value,seconds)=>'rvl_session='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+seconds+(secureCookie?'; Secure':'');
+  function closeSession(token){
+    sessions.delete(token);
+    for(const [stream,owner] of streams) if(owner===token) stream.end();
+  }
+  const timer=setInterval(()=>{
+    for(const [token,data] of sessions) if(data.until<=Date.now()) closeSession(token);
+    for(const stream of streams.keys()) stream.write(': heartbeat\n\n');
+  },15000);
+  timer.unref();
+  app.addHook('preClose',async()=>{clearInterval(timer);for(const stream of streams.keys())stream.end();});
+  app.setErrorHandler((error,request,reply)=>{
+    let status=error.statusCode??500, message=error.message;
+    if(error.code==='23505'){status=409;message='識別欄位重複';}
+    else if(/^2[23]/.test(error.code??'')){status=422;message='欄位格式或資料條件不符';}
+    reply.code(status).send({error:status>=500?'服務暫時無法處理請求':message,...error.details});
+  });
+  app.addHook('preHandler',async request=>{
+    if(request.url.split('?')[0]==='/api/health'||(request.method==='POST'&&request.url==='/api/session'))return;
+    const token=request.headers.cookie?.match(/(?:^|;\s*)rvl_session=([a-f0-9]+)/)?.[1];
+    const session=sessions.get(token);
+    if(!session||session.until<=Date.now())fail(401,'請登入');
+    request.admin=session.admin;request.token=token;
+  });
+  app.get('/api/health',async()=>{await pool.query('SELECT 1');return {ok:true};});
+  app.post('/api/session',async(req,reply)=>{
+    if(typeof req.body?.credential!=='string')fail(400,'缺少 Google 憑證');
+    const profile=await verify(req.body.credential);
+    if(!profile?.email_verified||!profile.sub||!adminEmails.has(profile.email?.toLowerCase()))fail(403,'無管理員資格');
+    const {rows:[admin]}=await pool.query('INSERT INTO administrators(google_sub,display_name,email) VALUES($1,$2,$3) ON CONFLICT (google_sub) DO UPDATE SET display_name=excluded.display_name,email=excluded.email RETURNING id,display_name,email',[profile.sub,profile.name||profile.email,profile.email]);
+    const token=randomBytes(32).toString('hex');
+    sessions.set(token,{admin,until:Date.now()+ttl});
+    return reply.header('set-cookie',cookie(token,ttl/1000)).send(admin);
+  });
+  app.get('/api/session',async req=>req.admin);
+  app.delete('/api/session',async(req,reply)=>{closeSession(req.token);return reply.header('set-cookie',cookie('',0)).code(204).send();});
+  app.get('/api/events',async(req,reply)=>{
+    reply.hijack();
+    const stream=reply.raw;
+    stream.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','X-Accel-Buffering':'no'});
+    stream.write('event: ready\ndata: {}\n\n');
+    streams.set(stream,req.token);stream.on('close',()=>streams.delete(stream));
+  });
+  for(const table of ['tasks','annotators']){
+    const base='/api/'+table;
+    app.get(base,async()=> (await pool.query('SELECT * FROM '+table+' ORDER BY id')).rows);
+    app.get(base+'/:id',async req=>{
+      const {rows}=await pool.query('SELECT * FROM '+table+' WHERE id=$1',[req.params.id]);
+      if(!rows[0])fail(404,'找不到紀錄');return rows[0];
+    });
+    const write=transition=>async(req,reply)=>{
+      const {record,replay}=await mutate(pool,table,req.params.id,transition,req.body,req.admin.id,req.headers['idempotency-key']);
+      if(!replay){
+        const event={entity:table,id:record.id,version:record.version};
+        for(const stream of streams.keys())stream.write('id: '+[table,record.id,record.version].join('-')+'\nevent: change\ndata: '+JSON.stringify(event)+'\n\n');
+      }
+      return reply.code(req.params.id?200:201).send(record);
+    };
+    app.post(base,write(false));app.patch(base+'/:id',write(false));
+    if(table==='tasks')app.post(base+'/:id/transitions',write(true));
+  }
+  app.get('/api/tasks/:id/history',async req=>{
+    const {rows}=await pool.query("SELECT * FROM change_history WHERE entity='tasks' AND record_id=$1 ORDER BY id",[req.params.id]);
+    if(!rows.length)fail(404,'找不到紀錄');return rows;
+  });
+  return app;
+}
