@@ -6,7 +6,7 @@
 
 ## 本機啟動
 
-本機配置檔位於 %LOCALAPPDATA%\RVLLabel\settings.json，亦可用 RVL_CONFIG_PATH 指向部署主機上的私有檔案。JSON 欄位包括 googleClientId、adminEmails（陣列）及 database（host、port、database、user、password）。請將實際配置檔保存在儲存庫之外。環境變數可覆寫對應設定。於專案根目錄執行。首次安裝套件使用 `npm ci`。本機既有開發庫已套用 db/001_initial.sql 與 db/002_api_requests.sql。其他空庫需依序執行這兩份 SQL。
+本機配置檔位於 %LOCALAPPDATA%\RVLLabel\settings.json，亦可用 RVL_CONFIG_PATH 指向部署主機上的私有檔案。JSON 欄位包括 googleClientId、adminEmails（陣列）及 database（host、port、database、user、password）。請將實際配置檔保存在儲存庫之外。環境變數可覆寫對應設定。於專案根目錄執行。首次安裝套件使用 `npm ci`。本機既有開發庫已套用 db/001_initial.sql 、db/002_api_requests.sql 、db/003_deadline_date.sql 、db/004_review_states.sql 與 db/005_completion_date.sql。其他空庫需依序執行這五份 SQL。
 
 ```powershell
 & .local-db/node-v22.22.0-win-x64/node.exe api/server.js
@@ -33,13 +33,13 @@
 
 新增人員需提供 name、student_number、email。新增工作需提供 batch、三位字串 rank 與整數 quantity。清單回傳 JSON 陣列，詳情、新增及修改回傳單筆紀錄。欄位採資料庫的 snake_case 命名。bigint ID、version 與 PostgreSQL numeric 工時在回應中為字串，送出工時時使用 JSON 數值。
 
-工作狀態依序為 backlog、active、review、done。指派可從一般 PATCH 提交 annotator_id 與 deadline，同一交易內自動開始。日期時間建議傳含時區的 ISO 8601。範例為從檢查中轉為完成的請求內容。
+工作狀態依序為 backlog、active、review、done。指派可從一般 PATCH 提交 annotator_id 與 deadline，同一交易內自動開始。deadline 使用 YYYY-MM-DD；其餘日期時間建議傳含時區的 ISO 8601。範例為從檢查中轉為完成的請求內容。
 
 ```json
-{"version":"3","status":"done","check_status":"完成檢查","check_result":"通過","annotation_hours":2.5,"total_hours":3}
+{"version":"3","status":"done","check_status":"完成檢查","check_result":"通過","total_hours":3}
 ```
 
-每次更新須提供上次讀取的 version。衝突回傳 409 與 currentVersion，請重新取得詳情再編輯。反向移動須傳入 reason。重送同一寫入操作可帶相同 Idempotency-Key 與相同 JSON 請求，成功結果由資料庫保存；不同操作共用相同鍵回傳 409。SSE change 含 entity、id、version，客戶端依事件重新讀取紀錄。重連收到 ready 時重新讀清單以取得斷線期間的變更。SSE 與工作階段採單一應用程序部署。
+每次更新須提供上次讀取的 version。衝突回傳 409 與 currentVersion，請重新取得詳情再編輯。反向移動可選填 reason。重送同一寫入操作可帶相同 Idempotency-Key 與相同 JSON 請求，成功結果由資料庫保存；不同操作共用相同鍵回傳 409。SSE change 含 entity、id、version，客戶端依事件重新讀取紀錄。重連收到 ready 時重新讀清單以取得斷線期間的變更。SSE 與工作階段採單一應用程序部署。
 
 新增成功為 201，查詢及更新成功為 200，登出成功為 204。錯誤回傳含 error 的 JSON，401 為需登入，403 為無管理員資格，404 為找不到紀錄，409 為衝突，422 為資料驗證失敗。
 
@@ -51,5 +51,5 @@
 & .local-db/node-v22.22.0-win-x64/node.exe --test tests/api.test.js
 ```
 
-測試建立獨立 schema、套用兩份遷移，透過實際 HTTP 連線與三個 Cookie 工作階段測試全部端點，結束後移除該 schema。涵蓋指派與撤回、停用人員、退回與重開、完成條件、異動紀錄、版本競爭、並行重送、三方 SSE 通知及登出。測試以注入的身分驗證函式提供帳號；實際 Google 帳號登入驗收需要部署環境的 Client ID 與授權帳號。
+測試建立獨立 schema、套用五份遷移，透過實際 HTTP 連線與三個 Cookie 工作階段測試全部端點，結束後移除該 schema。涵蓋指派與撤回、停用人員、退回與重開、完成條件、異動紀錄、版本競爭、並行重送、三方 SSE 通知及登出。測試以注入的身分驗證函式提供帳號；實際 Google 帳號登入驗收需要部署環境的 Client ID 與授權帳號。
 

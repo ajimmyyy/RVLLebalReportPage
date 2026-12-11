@@ -6,7 +6,7 @@ const admins = [{id:'demo-admin-1',name:'管理員 A'},{id:'demo-admin-2',name:'
 let currentAdmin=admins[0];
 const statuses = { backlog: '未分配', active: '標註中', review: '檢查中', done: '標註完成' };
 const results = ['通過','輕','中','重'];
-const checks = ['未檢查', '完成檢查'];
+const checks = ['未檢查', '完成檢查', 'ITRI檢查'];
 const validRank = rank => /^[0-9]{3}$/.test(String(rank));
 const hoursText = value => value===null||value===undefined?'待填寫':number(value)+' hr';
 const $ = selector => document.querySelector(selector);
@@ -24,16 +24,24 @@ function seed() {
     ['車輛辨識 · 停車場','A',360,'review','p4',1],['交通號誌 · 日間場景','C',200,'review','p1',1],
     ['道路場景 · 高速公路','B',520,'done','p2',-2],['行人辨識 · 商業街區','A',300,'done','p3',-3]
   ];
-  return {schema:2,people,tasks:rows.map((r,i)=>({id:'t'+(i+1),code:'RVL-'+String(i+1).padStart(3,'0'),batch:r[0],rank:({A:'001',B:'002',C:'003'})[r[1]],quantity:r[2],status:r[3],person:r[4],deadline:r[3]==='backlog'?'':localDate(r[5]),start:r[3]==='backlog'?'':localDate(-7),completed:r[3]==='done'?localDate(r[5]):'',itriPending:i===7,check:r[3]==='done'?'完成檢查':'未檢查',result:r[3]==='done'?'輕':'',annotationHours:r[3]==='done'?12.5:null,totalHours:r[3]==='done'?16:null,createdAt:localDate(-10),updatedAt:localDate(-1),updatedBy:'範例資料',version:1}))};
+  return {schema:2,people,tasks:rows.map((r,i)=>({id:'t'+(i+1),code:'RVL-'+String(i+1).padStart(3,'0'),batch:r[0],rank:({A:'001',B:'002',C:'003'})[r[1]],quantity:r[2],status:r[3],person:r[4],deadline:r[3]==='backlog'?'':localDate(r[5]).slice(0,10),start:r[3]==='backlog'?'':localDate(-7),completed:r[3]==='done'?localDate(r[5]).slice(0,10):'',check:i===7?'ITRI檢查':r[3]==='done'?'完成檢查':'未檢查',result:r[3]==='done'?'輕':'',totalHours:r[3]==='done'?16:null,createdAt:localDate(-10),updatedAt:localDate(-1),updatedBy:'範例資料',version:1}))};
 }
 function migrate(value){
-  if(value.schema===2)return value;
+  for(const task of value.tasks)if(task.deadline)task.deadline=task.deadline.slice(0,10);
+  function normalize(t){
+    delete t.annotationHours;
+    if(t.completed)t.completed=t.completed.slice(0,10);
+    if(t.check==='完成檢查' && t.result){delete t.itriPending;return;}
+    t.check=t.itriPending || ['ITRI 檢查','ITRI檢查'].includes(t.check)?'ITRI檢查':'未檢查';
+    t.result='';delete t.itriPending;
+  }
+  if(value.schema===2){value.tasks.forEach(normalize);return value;}
   for(const t of value.tasks){
     t.legacySnapshot={rank:t.rank,objects:t.objects,annotationHours:t.annotationHours,activeSince:t.activeSince};
     const rank=({A:1,B:2,C:3})[t.rank]??t.rank;
     t.rank=Number.isInteger(Number(rank))&&Number(rank)>=0&&Number(rank)<=999?String(Number(rank)).padStart(3,'0'):String(rank);
-    t.itriPending=t.check==='ITRI 檢查';if(t.itriPending)t.check='未檢查';
-    t.annotationHours=null;t.totalHours=null;delete t.objects;delete t.activeSince;
+    normalize(t);
+    t.totalHours=null;delete t.objects;delete t.activeSince;
     t.createdAt??=null;t.updatedAt??=null;t.updatedBy??='舊版未記錄';
     if(t.status==='backlog'&&t.person){t.status='active';t.start||=localDate();}
   }
@@ -47,16 +55,17 @@ let page='board', query='', personFilter='', statusFilter='', dateField='created
 function persist(next) { try { localStorage.setItem(KEY,JSON.stringify(next));storageOK=true; }catch{storageOK=false;toast('無法寫入本機儲存；本次變更僅保留到頁面關閉。');} state=next;render(); }
 function toast(message){$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3500);}
 function fresh(){if(online)return state;if(!storageOK)return state;try{const raw=localStorage.getItem(KEY);return raw?migrate(JSON.parse(raw)):state;}catch{return state;}}
-function saveRecord(kind, record, version){const next=fresh();const list=next[kind];const index=list.findIndex(x=>x.id===record.id);if(index>=0&&list[index].version!==version){state=next;render();return '這筆資料已在其他分頁更新，請關閉後重新開啟再修改。';}if(kind==='tasks'){record={...record,batch:record.batch.trim(),rank:String(record.rank)};if(!validRank(record.rank))return 'Rank 必須為三位數，例如 001、002。';if(list.some(t=>t.id!==record.id&&t.batch.trim()===record.batch&&t.rank===record.rank))return '資料批次＋rank 已存在，請使用不同組合。';}const stamped={...record,createdAt:index>=0?(list[index].createdAt??null):new Date().toISOString(),updatedAt:new Date().toISOString(),updatedBy:currentAdmin.name,updatedById:currentAdmin.id};if(index>=0)list[index]={...stamped,version:(version||0)+1};else list.push({...stamped,version:1});persist(next);return '';}
+function saveRecord(kind, record, version){const next=fresh();const list=next[kind];const index=list.findIndex(x=>x.id===record.id);if(index<0 && version){state=next;render();return '此筆資料已移除';}if(index>=0&&list[index].version!==version){state=next;render();return '這筆資料已在其他分頁更新，請關閉後重新開啟再修改。';}if(kind==='tasks'){record={...record,batch:record.batch.trim(),rank:String(record.rank)};if(!validRank(record.rank))return 'Rank 必須為三位數，例如 001、002。';if(list.some(t=>t.id!==record.id&&t.batch.trim()===record.batch&&t.rank===record.rank))return '資料批次＋rank 已存在，請使用不同組合。';}const stamped={...record,createdAt:index>=0?(list[index].createdAt??null):new Date().toISOString(),updatedAt:new Date().toISOString(),updatedBy:currentAdmin.name,updatedById:currentAdmin.id};if(index>=0)list[index]={...stamped,version:(version||0)+1};else list.push({...stamped,version:1});persist(next);return '';}
 function personName(id){return state.people.find(p=>p.id===id)?.name||'尚未指派';}
 function options(values,current,placeholder){return (placeholder!==undefined?`<option value="">${esc(placeholder)}</option>`:'')+values.map(v=>{const [value,label]=Array.isArray(v)?v:[v,v];return `<option value="${esc(value)}" ${value===current?'selected':''}>${esc(label)}</option>`;}).join('');}
 function peopleOptions(current){return options(state.people.filter(p=>p.enabled||p.id===current).map(p=>[p.id,p.name+(p.enabled?'':'（停用）')]),current,'選擇標註人員');}
 function dateText(date){return date?new Date(date).toLocaleDateString('zh-TW',{month:'2-digit',day:'2-digit'}):'未設定';}
 function dateTimeText(date){return date?new Date(date).toLocaleString('zh-TW',{hour12:false}):'未記錄';}
-function isOverdue(t){return t.status==='active'&&!!t.deadline&&new Date(t.deadline).getTime()<Date.now();}
+function isOverdue(t){return t.status==='active'&&!!t.deadline&&t.deadline<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});}
 function matchesDateRange(task){
   if(page!=='board'||(!dateFrom&&!dateTo))return true;
   if(dateFrom&&dateTo&&dateFrom>dateTo)return false;
+  if(dateField==='deadline'||dateField==='completed'){const day=task[dateField]?.slice(0,10);return !!day && (!dateFrom||day>=dateFrom) && (!dateTo||day<=dateTo);}
   const timestamp=task[dateField]?new Date(task[dateField]).getTime():NaN;
   if(!Number.isFinite(timestamp))return false;
   const start=dateFrom?new Date(dateFrom+'T00:00:00').getTime():-Infinity;
@@ -81,31 +90,108 @@ function render(){
   $('#view-title').innerHTML=page==='board'?'▦ &nbsp; 所有工作 <span>依工作狀態分組</span>':page==='data'?'▤ &nbsp; 所有資料':'♧ &nbsp; 團隊成員';
   if(page==='board')renderBoard();else if(page==='data')renderData();else renderPeople();
 }
+const allowed={backlog:['active'],active:['backlog','review'],review:['active','done'],done:['review']};
 function card(t){
   const person=`<div class="card-person"><span class="avatar">${esc(personName(t.person).slice(-2))}</span>${esc(personName(t.person))}</div>`;
   let body='';
   if(t.status==='backlog')body=`<label class="inline-label" for="assign-${t.id}">指派標註人員</label><select id="assign-${t.id}" class="card-select" data-inline="person" data-id="${t.id}">${peopleOptions(t.person)}</select>`;
-  if(t.status==='active')body=`${person}<div class="card-bottom"><span>標註截止時間</span><button class="date-chip ${isOverdue(t)?'overdue':''}" data-edit="${t.id}">${isOverdue(t)?'逾期 · ':''}${dateText(t.deadline)} ↗</button></div>`;
-  if(t.status==='review')body=`${person}<div class="review-controls"><label><span class="inline-label">檢查狀態</span><select class="card-select" data-inline="check" data-id="${t.id}" aria-label="檢查狀態">${options(checks,t.check)}</select></label><label><span class="inline-label">檢查結果</span><select class="card-select" data-inline="result" data-id="${t.id}" aria-label="檢查結果">${options(results,t.result,'待判定')}</select></label></div><label class="inline-label itri-flag"><input type="checkbox" data-inline="itriPending" data-id="${t.id}" ${t.itriPending?'checked':''}> ITRI 檢查 · 等待結果</label>`;
-  if(t.status==='done')body=`${person}<div class="done-line"><span>完成日期</span><strong>✓ ${dateText(t.completed)}</strong></div><div class="done-line"><span>${hoursText(t.totalHours)} · 總用時</span><strong>${number(t.quantity)} obj</strong></div><div class="done-line"><span>標註時間</span><strong>${hoursText(t.annotationHours)}</strong></div>`;
-  return `<article class="task-card ${isOverdue(t)?'task-overdue':''}" draggable="true" data-id="${t.id}" tabindex="0" aria-label="查看 ${esc(t.batch)}"><div class="card-top"><span class="task-code">${esc(t.code)}</span><span class="rank">Rank ${esc(t.rank)}</span><button class="card-menu" data-edit="${t.id}" aria-label="編輯 ${esc(t.batch)}">···</button></div><h3>${esc(t.batch)}</h3><div class="card-quantity">▧ &nbsp; ${number(t.quantity)} obj</div><hr class="card-divider">${body}</article>`;
+  if(t.status==='active')body=`${person}<div class="card-bottom"><span>標註截止日期</span><button class="date-chip ${isOverdue(t)?'overdue':''}" data-edit="${t.id}">${isOverdue(t)?'逾期 · ':''}${(t.deadline||'未設定')} ↗</button></div>`;
+  if(t.status==='review')body=`${person}<div class="review-controls"><label><span class="inline-label">檢查狀態</span><select class="card-select" data-inline="check" data-id="${t.id}" aria-label="檢查狀態">${options(checks,t.check)}</select></label>${t.check==='完成檢查'?`<label><span class="inline-label">檢查結果</span><select class="card-select" data-inline="result" data-id="${t.id}" aria-label="檢查結果">${options(results,t.result,'待判定')}</select></label>`:''}</div>`;
+  if(t.status==='done')body=`${person}<div class="done-line"><span>完成日期</span><strong>✓ ${esc(t.completed)}</strong></div><div class="done-line"><span>${hoursText(t.totalHours)} · 總用時</span><strong>${number(t.quantity)} obj</strong></div>`;
+  return `<article class="task-card ${isOverdue(t)?'task-overdue':''}" draggable="true" data-id="${t.id}" tabindex="0" aria-label="查看 ${esc(t.batch)}"><div class="card-top"><span class="rank">Rank ${esc(t.rank)}</span><button class="card-menu" data-edit="${t.id}" aria-label="編輯 ${esc(t.batch)}">···</button></div><h3>${esc(t.batch)}</h3><div class="card-quantity">▧ &nbsp; ${number(t.quantity)} obj</div><hr class="card-divider">${body}<select class="card-select move-select" data-move="${t.id}" aria-label="移動 ${esc(t.batch)}"><option value="">移動至…</option>${options(allowed[t.status].map(key=>[key,statuses[key]]))}</select></article>`;
 }
 function renderBoard(){const tasks=filteredTasks();$('#view').innerHTML=`<div class="board">${Object.entries(statuses).map(([id,label])=>{const group=tasks.filter(t=>t.status===id);return `<section class="column" data-status="${id}" aria-label="${label}"><div class="column-heading"><span class="status-dot"></span>${label}<span class="column-count">${group.length}</span>${id==='backlog'?'<button class="column-add" data-new aria-label="新增資料">＋</button>':''}</div>${group.map(card).join('')||'<div class="column-empty">拖曳卡片至此<br><br>或調整篩選條件</div>'}<p class="column-hint">${id==='backlog'?'選擇人員，開始新的標註':'拖曳卡片以更新進度'}</p></section>`;}).join('')}</div>`;$('#record-summary').textContent=`顯示 ${tasks.length} / ${state.tasks.length} 份資料 · 點擊卡片查看詳情`;}
-function renderData(){const tasks=filteredTasks();$('#view').innerHTML=`<div class="table-shell"><div class="selection-info"><span id="selection-count">已選取 ${selected.size} 筆</span><span>勾選紀錄方便核對資料</span></div><table><thead><tr><th><input type="checkbox" id="select-all" aria-label="選取所有顯示資料" ${tasks.length&&tasks.every(t=>selected.has(t.id))?'checked':''}></th><th>資料批次</th><th>Rank</th><th>資料數量（obj）</th><th>指派人員</th><th>狀態</th><th>開始時間</th><th>Deadline</th><th>標註時間（hr）</th><th>總用時間（hr）</th><th>創建時間</th><th>最後修改人員</th><th>最後修改時間</th><th></th></tr></thead><tbody>${tasks.map(t=>`<tr><td><input type="checkbox" data-select="${t.id}" aria-label="選取 ${esc(t.batch)}" ${selected.has(t.id)?'checked':''}></td><td><strong>${esc(t.batch)}</strong><div class="task-code">${esc(t.code)}</div></td><td><span class="rank">${esc(t.rank)}</span></td><td>${number(t.quantity)}</td><td>${esc(personName(t.person))}</td><td><span class="badge ${t.status}">${statuses[t.status]}</span></td><td>${dateText(t.start)}</td><td><span class="${isOverdue(t)?'deadline-warning':''}">${isOverdue(t)?'逾期 · ':''}${dateText(t.deadline)}</span></td><td>${hoursText(t.annotationHours)}</td><td>${hoursText(t.totalHours)}</td><td>${dateTimeText(t.createdAt)}</td><td>${esc(t.updatedBy||'未記錄')}</td><td>${dateTimeText(t.updatedAt)}</td><td><button class="table-button" data-edit="${t.id}">查看 / 編輯 ↗</button></td></tr>`).join('')}</tbody></table>${tasks.length?'':'<div class="empty-state">沒有符合條件的資料，試試其他關鍵字。</div>'}</div>`;$('#record-summary').textContent=`顯示 ${tasks.length} / ${state.tasks.length} 份資料`;}
-function renderPeople(){const people=state.people.filter(p=>[p.name,p.student,p.email].some(v=>v.toLowerCase().includes(query)));$('#view').innerHTML=`<div class="table-shell"><table><thead><tr><th>標註人員</th><th>學號</th><th>電子郵件</th><th>人員狀態</th><th>標註中</th><th>檢查中</th><th>已完成</th><th></th></tr></thead><tbody>${people.map(p=>`<tr><td><strong class="people-name"><span class="avatar">${esc(p.name.slice(-2))}</span>${esc(p.name)}</strong></td><td>${esc(p.student)}</td><td>${esc(p.email)}</td><td><span class="badge ${p.enabled?'done':''}">${p.enabled?'啟用':'停用'}</span></td>${['active','review','done'].map(s=>`<td>${state.tasks.filter(t=>t.person===p.id&&t.status===s).length}</td>`).join('')}<td><button class="table-button" data-person="${p.id}">查看 / 編輯 ↗</button></td></tr>`).join('')}</tbody></table>${people.length?'':'<div class="empty-state">找不到符合的人員。</div>'}</div>`;$('#record-summary').textContent=`共 ${people.length} 位標註人員 · ${state.people.filter(p=>p.enabled).length} 位啟用中`;}
+const dataList = {page:1, size:25, sort:'updated'};
+function dataRows(){
+  const rows = filteredTasks();
+  if(dataList.sort==='batch'){
+    return rows.sort((a,b)=>a.batch.localeCompare(b.batch,'zh-TW',{numeric:true}) || a.rank.localeCompare(b.rank));
+  }
+  const field = dataList.sort==='deadline'?'deadline':'updatedAt';
+  return rows.sort((a,b)=>{
+    if(!a[field] || !b[field])return Number(Boolean(b[field]))-Number(Boolean(a[field]));
+    const difference = Date.parse(a[field])-Date.parse(b[field]);
+    return field==='deadline'?difference:-difference;
+  });
+}
+function visibleData(rows){
+  return rows.slice((dataList.page-1)*dataList.size,dataList.page*dataList.size);
+}
+let pendingRemoval=null;
+function removeButton(kind,row){
+  const confirming=pendingRemoval?.kind===kind && pendingRemoval.id===row.id && pendingRemoval.version===row.version;
+  const name=esc(row.batch??row.name);
+  return `<button type="button" class="remove-button" data-remove="${kind}" data-id="${esc(row.id)}" aria-label="${confirming?'確認移除':'移除'} ${name}">${confirming?'確認移除':'<span aria-hidden="true">🗑︎</span>'}</button>`;
+}
+async function handleRemoval(button){
+  const kind=button.dataset.remove;
+  const row=state[kind].find(record=>record.id===button.dataset.id);
+  if(!row)return;
+  if(pendingRemoval?.id!==row.id || pendingRemoval.kind!==kind || pendingRemoval.version!==row.version){
+    pendingRemoval={kind,id:row.id,version:row.version};
+    render();
+    document.querySelector('[data-remove="'+kind+'"][data-id="'+CSS.escape(row.id)+'"]')?.focus();
+    return;
+  }
+  pendingRemoval=null;
+  button.disabled=true;
+  try{
+    if(online)await online.remove(kind,row.id,row.version);
+    else{
+      const next=fresh();
+      if(next[kind].find(record=>record.id===row.id)?.version!==row.version){
+        state=next;throw new Error('資料已更新或已移除，請重新確認');
+      }
+      if(kind==='people' && next.tasks.some(task=>task.person===row.id))
+        throw new Error('仍有工作指派給這位人員，請先改派或停用人員。');
+      next[kind]=next[kind].filter(record=>record.id!==row.id);
+      persist(next);
+    }
+    selected.delete(row.id);
+    toast('已移除');
+  }catch(error){toast(error.message);}
+  render();
+}
+function renderData(){
+  const rows=dataRows();
+  const pages=Math.max(1,Math.ceil(rows.length/dataList.size));
+  dataList.page=Math.min(pages,dataList.page);
+  const visible=visibleData(rows);
+  const selectedRows=state.tasks.filter(task=>selected.has(task.id));
+  const checked=visible.filter(task=>selected.has(task.id)).length;
+  const content=visible.map(t=>`<tr data-task-row="${t.id}">
+    <td><input type="checkbox" data-select="${t.id}" aria-label="選取 ${esc(t.batch)} Rank ${esc(t.rank)}" ${selected.has(t.id)?'checked':''}></td>
+    <td><button class="batch-link" data-edit="${t.id}">${esc(t.batch)}</button><small>Rank ${esc(t.rank)} · ${number(t.quantity)} obj</small></td>
+    <td><span class="badge ${t.status}">${statuses[t.status]}</span><small>${esc(personName(t.person))}</small></td>
+    <td>${t.start?dateTimeText(t.start):'—'}<small class="${isOverdue(t)?'deadline-warning':''}">${isOverdue(t)?'逾期 · ':''}截止 ${t.deadline?esc(t.deadline):'未設定'}</small></td>
+    <td>${hoursText(t.totalHours)}</td>
+    <td>${esc(t.updatedBy||'未記錄')}<small>${dateTimeText(t.updatedAt)}</small></td>
+    <td>${removeButton('tasks',t)}</td></tr>`).join('');
+  $('#view').innerHTML=`<div class="table-shell data-list">
+    <div class="selection-info"><span>已選 ${selectedRows.length} 份 · ${number(selectedRows.reduce((sum,t)=>sum+t.quantity,0))} obj</span>
+    <label>排序 <select id="data-sort">${options([['updated','最近修改'],['batch','批次與 Rank'],['deadline','截止日期由近至遠']],dataList.sort)}</select></label></div>
+    <div class="data-scroll"><table><thead><tr><th><input type="checkbox" id="select-all" aria-label="勾選本頁資料" ${checked&&checked===visible.length?'checked':''}></th>
+    <th>資料批次</th><th>狀態 / 指派人員</th><th>開始 / 截止時間</th><th>總用時間</th><th>最後修改</th><th>操作</th></tr></thead><tbody>${content}</tbody></table></div>
+    ${visible.length?'':`<div class="empty-state">${state.tasks.length?'沒有符合條件的資料。':'尚無資料，請選擇「新增資料」建立第一份工作。'}</div>`}
+    <div class="data-pager"><span>共 ${rows.length} 份 · 第 ${dataList.page} / ${pages} 頁</span>
+    <button class="button" data-step="-1" ${dataList.page===1?'disabled':''}>上一頁</button>
+    <button class="button" data-step="1" ${dataList.page===pages?'disabled':''}>下一頁</button></div></div>`;
+  $('#select-all').indeterminate=checked>0 && checked<visible.length;
+  $('#record-summary').textContent=`顯示 ${visible.length} 份，資料庫共 ${state.tasks.length} 份`;
+}
+function renderPeople(){const people=state.people.filter(p=>[p.name,p.student,p.email].some(v=>v.toLowerCase().includes(query)));$('#view').innerHTML=`<div class="table-shell"><table><thead><tr><th>標註人員</th><th>學號</th><th>電子郵件</th><th>人員狀態</th><th>標註中</th><th>檢查中</th><th>已完成</th><th></th></tr></thead><tbody>${people.map(p=>`<tr data-person-row="${p.id}"><td><button type="button" data-person="${p.id}" class="people-name batch-link"><span class="avatar">${esc(p.name.slice(-2))}</span>${esc(p.name)}</button></td><td>${esc(p.student)}</td><td>${esc(p.email)}</td><td><span class="badge ${p.enabled?'done':''}">${p.enabled?'啟用':'停用'}</span></td>${['active','review','done'].map(s=>`<td>${state.tasks.filter(t=>t.person===p.id&&t.status===s).length}</td>`).join('')}<td>${removeButton('people',p)}</td></tr>`).join('')}</tbody></table>${people.length?'':'<div class="empty-state">找不到符合的人員。</div>'}</div>`;$('#record-summary').textContent=`共 ${people.length} 位標註人員 · ${state.people.filter(p=>p.enabled).length} 位啟用中`;}
 const inputField=(label,name,value,type='text',extra='')=>`<label class="field">${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
-function itriField(task){return '<label class="field full itri-flag"><input type="hidden" name="itriPresent" value="1"><span><input type="checkbox" name="itriPending" '+(task.itriPending?'checked':'')+'> ITRI 檢查 · 等待結果</span></label>';}
 const selectField=(label,name,items)=>`<label class="field">${label}<select name="${name}">${items}</select></label>`;
 function taskFields(task, mode, target){
   const status=target||task.status;
   const basic=()=>inputField('資料批次 *','batch',task.batch,'text','required maxlength="100"')+inputField('Rank *（三位數）','rank',task.rank,'text','required inputmode="numeric" pattern="[0-9]{3}" minlength="3" maxlength="3" placeholder="001"')+inputField('資料數量（obj） *','quantity',task.quantity,'number','required min="0" step="1"');
   const person=()=>selectField('指派標註人員','person',peopleOptions(task.person));
-  const deadline=()=>inputField('指派時必填 Deadline','deadline',task.deadline,'datetime-local');
-  const review=()=>selectField('檢查狀態','check',options(checks,task.check))+selectField('檢查結果','result',options(results,task.result,'尚未判定'))+itriField(task);
-  const completion=()=>inputField('完成時間','completed',task.completed,'datetime-local')+inputField('標註時間（hr） *','annotationHours',task.annotationHours,'number','min="0" step="any"')+inputField('總用時間（hr） *','totalHours',task.totalHours,'number','min="0" step="any"');
+  const deadline=()=>inputField('指派時必填 Deadline','deadline',task.deadline,'date');
+  const review=()=>selectField('檢查狀態','check',options(checks,task.check))+'<div data-result-field '+(task.check==='完成檢查'?'':'hidden')+'>'+selectField('檢查結果（必填）','result',options(results,task.result,'請選擇'))+'</div>';
+  const completion=()=>inputField('完成日期','completed',task.completed,'date')+inputField('總用時間（hr） *','totalHours',task.totalHours,'number','min="0" step="any"');
   const summary=()=>'<div class="field full">工時由管理員於完成時填寫，單位 hr；不依日期自動計算。</div>';
-  const reason=()=>'<label class="field full">退回 / 重開原因<input name="reason" maxlength="200" placeholder="請說明退回或重新開啟的原因"></label>';
-  if(mode==='full')return basic()+selectField('工作狀態','status',options(Object.entries(statuses),status))+person()+deadline()+inputField('開始標註時間','start',task.start,'datetime-local')+review()+completion()+summary()+'<div class="field full audit-details">紀錄資訊<small>創建時間：'+dateTimeText(task.createdAt)+'<br>最後修改人員：'+esc(task.updatedBy||'尚未儲存')+'<br>最後修改時間：'+dateTimeText(task.updatedAt)+'</small></div>'+reason();
+  const reason=()=>'<label class="field full">退回 / 重開原因（選填）<input name="reason" maxlength="200" placeholder="請說明退回或重新開啟的原因"></label>';
+  if(mode==='full')return '<h3 class="form-section">資料識別</h3>'+basic()+'<h3 class="form-section">指派與進度</h3>'+selectField('工作狀態','status',options(Object.entries(statuses),status))+person()+deadline()+inputField('開始標註時間','start',task.start,'datetime-local')+'<h3 class="form-section">檢查</h3>'+review()+'<h3 class="form-section">完成紀錄</h3>'+completion()+summary()+'<div class="field full audit-details">紀錄資訊<small>創建時間：'+dateTimeText(task.createdAt)+'<br>最後修改人員：'+esc(task.updatedBy||'尚未儲存')+'<br>最後修改時間：'+dateTimeText(task.updatedAt)+'</small></div>'+reason();
   if(mode==='create')return basic()+person()+deadline();
   let fields='<div class="field full task-context"><strong>'+esc(task.batch)+' · Rank '+esc(task.rank)+'</strong><small>'+statuses[status]+' · '+number(task.quantity)+' obj · '+esc(personName(task.person))+'</small></div>';
   if(status==='backlog')fields+=target&&target!==task.status?'<div class="field full">撤回後將清除指派人員與 Deadline。</div>':person()+deadline();
@@ -117,7 +203,7 @@ function taskFields(task, mode, target){
 }
 function openTask(id,target){
   const existing=state.tasks.find(t=>t.id===id);
-  const task=existing?{...existing}:{id:'t-'+uniqueId(),code:'RVL-'+String(state.tasks.length+1).padStart(3,'0'),batch:'',rank:'001',quantity:0,status:'backlog',person:'',start:'',deadline:'',check:'未檢查',result:'',completed:'',annotationHours:null,totalHours:null,itriPending:false,version:0};
+  const task=existing?{...existing}:{id:'t-'+uniqueId(),code:'RVL-'+String(state.tasks.length+1).padStart(3,'0'),batch:'',rank:'001',quantity:0,status:'backlog',person:'',start:'',deadline:'',check:'未檢查',result:'',completed:'',totalHours:null,version:0};
   const mode=page==='data'?'full':existing?'board':'create';
   editing={kind:'tasks',original:task,isNew:!existing,mode,target};
   $('#dialog-title').textContent=!existing?'新增資料':mode==='full'?'完整資料編輯':target?'移至'+statuses[target]:statuses[task.status]+' · 編輯';
@@ -129,9 +215,9 @@ function prepareTask(values,old,target){
   if(target)record.status=target;
   if('rank' in values)record.rank=String(values.rank).trim();
   if('quantity' in values)record.quantity=Number(values.quantity);
-  for(const field of ['annotationHours','totalHours'])if(field in values)record[field]=values[field]===''?null:Number(values[field]);
-  if('itriPresent' in values)record.itriPending=values.itriPending==='on';
-  delete record.itriPresent;
+  for(const field of ['totalHours'])if(field in values)record[field]=values[field]===''?null:Number(values[field]);
+  if(record.check!=='完成檢查')record.result='';
+
   if(old.status==='backlog'&&record.person)record.status='active';
   if(record.status==='active'&&!record.start)record.start=localDate();
   return record;
@@ -140,39 +226,74 @@ function openPerson(id){const p=state.people.find(x=>x.id===id)||{id:'p-'+unique
 function validateTask(t,old,reason){
   if(!t.batch.trim())return '請填寫資料批次。';
   if(!Number.isSafeInteger(t.quantity)||t.quantity<0)return '資料數量必須是非負整數。';
-  const allowed={backlog:['active'],active:['backlog','review'],review:['active','done'],done:['review']};
+
   if(t.status!==old.status&&!allowed[old.status].includes(t.status))return '請依序移動：未分配 → 標註中 → 檢查中 → 標註完成。';
   if(t.status!=='backlog'&&!t.person)return '開始工作前請選擇一名標註人員。';
   if(t.person!==old.person&&t.person&&!state.people.find(p=>p.id===t.person)?.enabled)return '請選擇啟用中的標註人員。';
   if(!validRank(t.rank))return 'Rank 必須為三位數，例如 001、002。';
-  if(t.status==='active'&&(!t.deadline||!Number.isFinite(new Date(t.deadline).getTime())))return '指派時請填寫有效的 Deadline。';
-  if(t.start&&t.deadline&&t.deadline<t.start)return 'Deadline 不得早於開始標註時間。';
-  for(const field of ['annotationHours','totalHours'])if(t[field]!==null&&t[field]!==undefined&&(!Number.isFinite(t[field])||t[field]<0))return '工時必須為非負數值，單位 hr。';
-  if(t.status==='done'&&['annotationHours','totalHours'].some(field=>t[field]===null||t[field]===undefined))return '完成時請填寫標註時間與總用時間（hr）。';
+  if(t.status==='active'&&(!/^\d{4}-\d{2}-\d{2}$/.test(t.deadline)||!Number.isFinite(Date.parse(t.deadline))))return '指派時請填寫有效的 Deadline。';
+  if(t.start&&t.deadline&&t.deadline<new Date(t.start).toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}))return 'Deadline 不得早於開始標註時間。';
+  for(const field of ['totalHours'])if(t[field]!==null&&t[field]!==undefined&&(!Number.isFinite(t[field])||t[field]<0))return '工時必須為非負數值，單位 hr。';
+  if(t.status==='done'&&['totalHours'].some(field=>t[field]===null||t[field]===undefined))return '完成時請填寫總用時間（hr）。';
+  if(t.check==='完成檢查'&&!t.result)return '請選擇檢查結果。';
   if(t.status==='done'&&(t.check!=='完成檢查'||!t.result))return '完成前請選擇「完成檢查」與檢查結果。';
-  const reverse=(old.status==='active'&&t.status==='backlog')||(old.status==='review'&&t.status==='active')||(old.status==='done'&&t.status==='review');
-  if(reverse&&!reason.trim())return '退回或重新開啟工作時，請填寫原因。';
   if(t.result&&!results.includes(t.result))return '請選擇有效的檢查結果。';
-  if(t.completed&&t.start&&t.completed<t.start)return '完成時間不得早於開始時間。';
+  if(t.completed&&t.start&&t.completed<new Date(t.start).toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}))return '完成日期不得早於開始日期。';
   return '';
 }
-function transition(t,old,reason){const now=localDate();if(t.status==='active'&&(old.status!=='active'||t.person!==old.person)){t.start=t.start||now;}if(t.status==='backlog'&&old.status!=='backlog'){t.person='';t.deadline='';}if(t.status==='review'&&old.status!=='review'&&old.status!=='done'){t.check='未檢查';t.result='';}if(t.status==='done')t.completed=t.completed||now;else t.completed='';t.history=[...(old.history||[]),{at:now,from:old.status,to:t.status,reason}];return t;}
+function transition(t,old,reason){const now=localDate();if(t.status==='active'&&(old.status!=='active'||t.person!==old.person)){t.start=t.start||now;}if(t.status==='backlog'&&old.status!=='backlog'){t.person='';t.deadline='';}if(t.status==='review'&&old.status!=='review'&&old.status!=='done'){t.check='未檢查';t.result='';}if(t.status==='done')t.completed=t.completed||new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});else t.completed='';t.history=[...(old.history||[]),{at:now,from:old.status,to:t.status,reason}];return t;}
 $('#edit-form').addEventListener('submit',async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.target));const old=editing.original;let record={...old,...values},error='';if(editing.kind==='tasks'){record=prepareTask(values,old,editing.target);error=validateTask(record,old,values.reason||'');if(!error)record=transition(record,old,values.reason||'');}else{record.name=values.name.trim();record.student=values.student.trim();record.email=values.email.trim();record.enabled=values.enabled==='true';if(!record.name||!record.student)error='姓名與學號不可為空白。';else if(fresh().people.some(p=>p.id!==record.id&&p.student===record.student))error='此學號已存在，請確認。';}if(!error)error=online ? await online.save(editing.kind,record,old.version) : saveRecord(editing.kind,record,old.version);if(error){$('#form-error').textContent=error;return;}$('#editor').close();if(storageOK)toast('已儲存變更');});
-function navigate(){page=['board','data','people'].includes(location.hash.slice(1))?location.hash.slice(1):'board';query='';personFilter='';statusFilter='';selected.clear();$('#search').value='';render();}
+function navigate(){pendingRemoval=null;page=['board','data','people'].includes(location.hash.slice(1))?location.hash.slice(1):'board';query='';personFilter='';statusFilter='';selected.clear();$('#search').value='';render();}
 window.addEventListener('hashchange',navigate);
-$('#search').addEventListener('input',e=>{query=e.target.value.trim().toLowerCase();render();});
-$('#person-filter').addEventListener('change',e=>{personFilter=e.target.value;render();});
-$('#status-filter').addEventListener('change',e=>{statusFilter=e.target.value;render();});
+$('#search').addEventListener('input',e=>{dataList.page=1;query=e.target.value.trim().toLowerCase();render();});
+$('#person-filter').addEventListener('change',e=>{dataList.page=1;personFilter=e.target.value;render();});
+$('#status-filter').addEventListener('change',e=>{dataList.page=1;statusFilter=e.target.value;render();});
 $('#create').onclick=()=>page==='people'?openPerson():openTask();
 $('#close-dialog').onclick=$('#cancel-dialog').onclick=()=>$('#editor').close();
-$('#view').addEventListener('click',e=>{const edit=e.target.closest('[data-edit]'),person=e.target.closest('[data-person]'),cardEl=e.target.closest('.task-card');if(edit)openTask(edit.dataset.edit);else if(person)openPerson(person.dataset.person);else if(e.target.closest('[data-new]'))openTask();else if(cardEl&&!e.target.closest('select,input,button,label'))openTask(cardEl.dataset.id);});
+$('#view').addEventListener('click',e=>{const remove=e.target.closest('[data-remove]');if(remove){handleRemoval(remove);return;}pendingRemoval=null;if(e.target.closest('input,select,label'))return;const taskRow=e.target.closest('[data-task-row]'),personRow=e.target.closest('[data-person-row]');if(taskRow){openTask(taskRow.dataset.taskRow);return;}if(personRow){openPerson(personRow.dataset.personRow);return;}const step=e.target.closest('[data-step]');if(step){dataList.page+=Number(step.dataset.step);renderData();return;}const edit=e.target.closest('[data-edit]'),person=e.target.closest('[data-person]'),cardEl=e.target.closest('.task-card');if(edit)openTask(edit.dataset.edit);else if(person)openPerson(person.dataset.person);else if(e.target.closest('[data-new]'))openTask();else if(cardEl&&!e.target.closest('select,input,button,label'))openTask(cardEl.dataset.id);});
 $('#view').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.task-card')){e.preventDefault();openTask(e.target.dataset.id);}});
-$('#view').addEventListener('change',async e=>{const el=e.target;if(el.matches('[data-inline]')){const old=state.tasks.find(t=>t.id===el.dataset.id);if(el.dataset.inline==='person'&&el.value&&old.status==='backlog'){const personId=el.value;render();openTask(old.id,'active');$('#form-fields select[name="person"]').value=personId;return;}let updated={...old,[el.dataset.inline]:el.dataset.inline==='itriPending'?el.checked:el.value};const error=validateTask(updated,old,'')||(online ? await online.save('tasks',updated,old.version) : saveRecord('tasks',updated,old.version));if(error){render();toast(error);}else if(storageOK)toast('已更新'+(el.dataset.inline==='person'?'指派人員，已開始標註':'檢查資訊'));}if(el.matches('[data-select]')){el.checked?selected.add(el.dataset.select):selected.delete(el.dataset.select);renderData();}if(el.id==='select-all'){filteredTasks().forEach(t=>el.checked?selected.add(t.id):selected.delete(t.id));renderData();}});
+$('#view').addEventListener('change',async e=>{const el=e.target;if(el.matches('[data-move]')){const target=el.value;el.value='';const task=state.tasks.find(t=>t.id===el.dataset.move);if(task && target)await moveTask(task,target);return;}if(el.id==='data-sort'){dataList.sort=el.value;dataList.page=1;renderData();return;}if(el.matches('[data-inline]')){const old=state.tasks.find(t=>t.id===el.dataset.id);if(el.dataset.inline==='person'&&el.value&&old.status==='backlog'){const personId=el.value;render();openTask(old.id,'active');$('#form-fields select[name="person"]').value=personId;return;}if(el.dataset.inline==='check' && el.value==='完成檢查' && !old.result){
+  render();openTask(old.id);
+  const check=$('#form-fields select[name="check"]');check.value='完成檢查';
+  check.dispatchEvent(new Event('change',{bubbles:true}));
+  $('#form-fields select[name="result"]').focus();return;
+}
+let updated={...old,[el.dataset.inline]:el.value};
+if(updated.check!=='完成檢查')updated.result='';const error=validateTask(updated,old,'')||(online ? await online.save('tasks',updated,old.version) : saveRecord('tasks',updated,old.version));if(error){render();toast(error);}else if(storageOK)toast('已更新'+(el.dataset.inline==='person'?'指派人員，已開始標註':'檢查資訊'));}if(el.matches('[data-select]')){el.checked?selected.add(el.dataset.select):selected.delete(el.dataset.select);renderData();}if(el.id==='select-all'){visibleData(dataRows()).forEach(t=>el.checked?selected.add(t.id):selected.delete(t.id));renderData();}});
 let dragged=null;
 $('#view').addEventListener('dragstart',e=>{if(e.target.closest('select,input,button')){e.preventDefault();return;}const cardEl=e.target.closest('.task-card');if(!cardEl)return;dragged=cardEl.dataset.id;e.dataTransfer.setData('text/plain',dragged);e.dataTransfer.effectAllowed='move';cardEl.classList.add('dragging');});
-$('#view').addEventListener('dragover',e=>{const col=e.target.closest('.column');if(col&&dragged){e.preventDefault();e.dataTransfer.dropEffect='move';document.querySelectorAll('.column').forEach(c=>c.classList.toggle('drag-over',c===col));}});
-$('#view').addEventListener('dragend',()=>{dragged=null;document.querySelectorAll('.drag-over,.dragging').forEach(el=>el.classList.remove('drag-over','dragging'));});
-$('#view').addEventListener('drop',async e=>{e.preventDefault();const col=e.target.closest('.column');const task=state.tasks.find(t=>t.id===dragged);document.querySelectorAll('.drag-over,.dragging').forEach(el=>el.classList.remove('drag-over','dragging'));dragged=null;if(!col||!task||col.dataset.status===task.status)return;const target=col.dataset.status;const allowed={backlog:['active'],active:['backlog','review'],review:['active','done'],done:['review']};if(!allowed[task.status].includes(target)){toast('無法跨越流程，請先移至下一個工作狀態。');return;}if(task.status==='active'&&target==='review'){const updated=transition({...task,status:target},task,'');const error=online ? await online.save('tasks',updated,task.version) : saveRecord('tasks',updated,task.version);toast(error||'已移至檢查中');}else openTask(task.id,target);});
+function clearDrag(){
+  dragged=null;
+  document.querySelectorAll('.drag-over,.dragging').forEach(el=>el.classList.remove('drag-over','dragging'));
+}
+async function moveTask(task,target){
+  if(!allowed[task.status].includes(target))return;
+  if(task.status==='active' && target==='review'){
+    const updated=transition({...task,status:target},task,'');
+    const error=online ? await online.save('tasks',updated,task.version) : saveRecord('tasks',updated,task.version);
+    toast(error||'已移至檢查中');
+    return;
+  }
+  openTask(task.id,target);
+}
+$('#view').addEventListener('dragover',event=>{
+  const column=event.target.closest('.column');
+  const task=state.tasks.find(t=>t.id===dragged);
+  if(!task)return;
+  const valid=column && allowed[task.status].includes(column.dataset.status);
+  document.querySelectorAll('.column').forEach(el=>el.classList.toggle('drag-over',!!valid && el===column));
+  event.dataTransfer.dropEffect=valid?'move':'none';
+  if(valid)event.preventDefault();
+});
+$('#view').addEventListener('dragend',()=>{if(dragged){clearDrag();render();}});
+$('#view').addEventListener('drop',async event=>{
+  event.preventDefault();
+  const column=event.target.closest('.column');
+  const task=state.tasks.find(t=>t.id===dragged);
+  clearDrag();
+  render();
+  if(column && task)await moveTask(task,column.dataset.status);
+});
 if(!online)$('#reset').onclick=()=>{if(confirm('將清除這個 Demo 的本機修改並還原範例資料，確定繼續？')){$('#editor').close();selected.clear();persist(seed());if(storageOK)toast('已還原範例資料');}};
 window.addEventListener('storage',e=>{if(!online&&e.key===KEY){state=readState();render();toast($('#editor').open?'其他分頁已更新資料，儲存時將檢查是否衝突。':'已同步同一瀏覽器的其他分頁');}});
 $('#today').textContent=new Date().toLocaleDateString('zh-TW',{year:'numeric',month:'2-digit',day:'2-digit'});
@@ -189,3 +310,12 @@ for(const id of ['date-field','date-from','date-to'])$('#'+id).addEventListener(
 $('#clear-dates').addEventListener('click',()=>{dateFrom='';dateTo='';$('#date-from').value='';$('#date-to').value='';render();});
 
 if(online)online.start();
+
+$('#form-fields').addEventListener('change',event=>{
+  if(event.target.name!=='check')return;
+  const needsResult=event.target.value==='完成檢查';
+  $('#form-fields [data-result-field]').hidden=!needsResult;
+  const result=$('#form-fields select[name="result"]');
+  result.required=needsResult;
+  if(!needsResult)result.value='';
+});

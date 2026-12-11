@@ -52,3 +52,23 @@ nav a.active{background:#303030;color:#ededed;box-shadow:inset 3px 0 #bdbdbd}
 .task-card.task-overdue{border-left-color:#d8d8d8}
 .local-status{color:#c5c5c5}
 :focus-visible{outline-color:#d2d2d2}
+
+.data-list .data-scroll{overflow-x:auto}
+.data-list td small{display:block;margin-top:6px;color:#b8b8b8;font-size:11px}
+.data-list td small.deadline-warning{color:#171717}
+.data-list .batch-link{background:none;border:0;padding:0;color:#e5e5e5;font-weight:600;text-align:left}
+.data-list .batch-link:hover{text-decoration:underline}
+.data-pager{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px}
+.data-pager span{margin-right:auto;color:#bbb;font-size:12px}
+.data-pager button:disabled{opacity:.45;cursor:default}
+.form-section{grid-column:1/-1;font-size:13px;margin:6px 0 0;border-bottom:1px solid var(--line);padding-bottom:7px}
+
+.account-action{display:flex;justify-content:flex-end;align-items:center}
+.account-action [hidden]{display:none}
+@media(max-width:650px){.topbar:has(.account-action) #today{display:none}.topbar:has(.account-action){height:auto;min-height:52px;flex-wrap:wrap;gap:8px;padding-block:6px}.topbar-right:has(.account-action){margin-left:auto}}
+.remove-button{color:#ff9292;background:transparent;border:1px solid transparent;border-radius:5px;min-width:34px;min-height:34px;padding:4px 8px;font-weight:600}
+.remove-button span{font-size:20px}
+.remove-button:hover,.remove-button:focus-visible{border-color:#eb7777;background:#3d2222}
+tr[data-task-row],tr[data-person-row]{cursor:pointer}
+.people-name.batch-link{background:none;border:0;color:inherit;font:inherit;padding:0}
+.task-card .move-select{margin-top:12px}

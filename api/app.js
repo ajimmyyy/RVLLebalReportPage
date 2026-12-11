@@ -66,7 +66,10 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
   });
   for(const table of ['tasks','annotators']){
     const base='/api/'+table;
-    app.get(base,async()=> (await pool.query('SELECT * FROM '+table+' ORDER BY id')).rows);
+    app.get(base,async()=> (await pool.query(
+      'SELECT r.*, a.display_name AS updated_by_name FROM '+table+
+      ' r JOIN administrators a ON a.id=r.updated_by ORDER BY r.id'
+    )).rows);
     app.get(base+'/:id',async req=>{
       const {rows}=await pool.query('SELECT * FROM '+table+' WHERE id=$1',[req.params.id]);
       if(!rows[0])fail(404,'找不到紀錄');return rows[0];
@@ -80,6 +83,24 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
       return reply.code(req.params.id?200:201).send(record);
     };
     app.post(base,write(false));app.patch(base+'/:id',write(false));
+    app.delete(base+'/:id',async(req,reply)=>{
+      const version=req.body?.version;
+      if(!/^[1-9][0-9]*$/.test(String(version)))fail(422,'請提供資料版本');
+      try {
+        const result=await pool.query(
+          'WITH removed AS (DELETE FROM '+table+' WHERE id=$1 AND version=$2 RETURNING *) '+
+          'INSERT INTO change_history(entity,record_id,actor_id,changed_at,old_value,new_value) '+
+          "SELECT $3,id,$4,clock_timestamp(),to_jsonb(removed),jsonb_build_object('deleted',true) FROM removed",
+          [req.params.id,version,table,req.admin.id]);
+        if(!result.rowCount)fail(409,'資料已更新或已移除，請重新確認');
+      } catch(error){
+        if(error.code==='23503')fail(409,'仍有工作指派給這位人員，請先改派或停用人員。');
+        throw error;
+      }
+      const event={entity:table,id:req.params.id,version:String(BigInt(version)+1n),deleted:true};
+      for(const stream of streams.keys())stream.write('event: change\ndata: '+JSON.stringify(event)+'\n\n');
+      return reply.code(204).send();
+    });
     if(table==='tasks')app.post(base+'/:id/transitions',write(true));
   }
   app.get('/api/tasks/:id/history',async req=>{

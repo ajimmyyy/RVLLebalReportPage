@@ -33,17 +33,17 @@ const passed = vm.runInContext(`(() => {
   const check = (name, value) => { if (!value) throw new Error(name); passed.push(name); };
   const hasField = (html, name) => html.includes('name="'+name+'"');
   const review = state.tasks.find(t => t.status === 'review');
-  check('pass available on review card', card(review).includes('通過'));
-  for (const [status, expected] of Object.entries({backlog:['person','deadline'],active:['deadline'],review:['check','result','itriPending'],done:['completed','quantity','annotationHours','totalHours']})) {
+  check('pass available on review card', card({...review,check:'完成檢查'}).includes('通過'));
+  for (const [status, expected] of Object.entries({backlog:['person','deadline'],active:['deadline'],review:['check','result'],done:['completed','quantity','totalHours']})) {
     const task=state.tasks.find(t=>t.status===status);
     const fields=taskFields(task,'board');
     check(status+' shows intended fields',expected.every(name=>hasField(fields,name)));
-    check(status+' hides unrelated fields', ['batch','rank','quantity','status','start','person','deadline','check','result','completed','annotationHours','totalHours'].filter(name=>!expected.includes(name)).every(name=>!hasField(fields,name)));
+    check(status+' hides unrelated fields', ['batch','rank','quantity','status','start','person','deadline','check','result','completed','totalHours'].filter(name=>!expected.includes(name)).every(name=>!hasField(fields,name)));
   }
   const full=taskFields(review,'full');
-  check('data editor includes all fields',['batch','rank','quantity','status','person','deadline','start','completed','check','result','annotationHours','totalHours'].every(name=>hasField(full,name))&&full.includes('最後修改人員'));
+  check('data editor includes all fields',['batch','rank','quantity','status','person','deadline','start','completed','check','result','totalHours'].every(name=>hasField(full,name))&&full.includes('最後修改人員'));
   check('board creation has basic fields',hasField(taskFields(state.tasks[0],'create'),'batch'));
-  check('completion transition includes prerequisites',hasField(taskFields(review,'board','done'),'check')&&hasField(taskFields(review,'board','done'),'annotationHours'));
+  check('completion transition includes prerequisites',hasField(taskFields(review,'board','done'),'check')&&hasField(taskFields(review,'board','done'),'totalHours'));
   check('reverse transition asks reason',hasField(taskFields(review,'board','active'),'reason'));
   const partial=prepareTask({check:'完成檢查',result:'通過'},review);
   check('partial preserves hidden values',partial.quantity===review.quantity&&partial.rank===review.rank&&partial.annotationHours===review.annotationHours&&partial.deadline===review.deadline);
@@ -72,26 +72,26 @@ const passed = vm.runInContext(`(() => {
   const backlog=state.tasks.find(t=>t.status==='backlog');
   const assignment=prepareTask({person:'p1'},backlog,'active');
   check('assignment requires deadline',!!validateTask(assignment,backlog,''));
-  assignment.deadline=localDate(3);check('assignment with deadline valid',!validateTask(assignment,backlog,''));
+  assignment.deadline=localDate(3).slice(0,10);check('assignment with deadline valid',!validateTask(assignment,backlog,''));
   $('#view').handlers.change({target:{matches:selector=>selector==='[data-inline]',dataset:{inline:'person',id:backlog.id},value:'p1'}});
   check('select opens assignment without saving',editing.target==='active'&&state.tasks.find(t=>t.id===backlog.id).status==='backlog');
   $('#editor').close();check('cancel retains no assignee',!state.tasks.find(t=>t.id===backlog.id).person);
-  openTask(backlog.id,'active');$('#edit-form').handlers.submit({preventDefault(){},target:{values:{person:'p1',deadline:localDate(3)}}});
+  openTask(backlog.id,'active');$('#edit-form').handlers.submit({preventDefault(){},target:{values:{person:'p1',deadline:localDate(3).slice(0,10)}}});
   check('assignment saved atomically',state.tasks.find(t=>t.id===backlog.id).status==='active'&&!!state.tasks.find(t=>t.id===backlog.id).deadline);
-  check('no computed hours',state.tasks.find(t=>t.id===backlog.id).annotationHours===null);
+  check('no computed hours',state.tasks.find(t=>t.id===backlog.id).annotationHours===undefined);
   const done={...saved,status:'done',quantity:123,annotationHours:2.25,totalHours:3.5,itriPending:true};
   check('ITRI flag does not block completion',!validateTask(done,saved,''));
   check('missing manual hours blocks completion',!!validateTask({...done,totalHours:null},saved,''));
-  check('negative hours rejected',!!validateTask({...done,annotationHours:-1},saved,''));
+  check('negative hours rejected',!!validateTask({...done,totalHours:-1},saved,''));
   check('hours preserved across transition',transition({...done},saved,'').totalHours===3.5);
-  check('flag can be cleared',prepareTask({itriPresent:'1'},saved).itriPending===false);
+  check('ITRI clears result',prepareTask({check:'ITRI檢查'},saved).result==='');
   check('single obj field in full editor',(taskFields(done,'full').match(/name="quantity"/g)||[]).length===1&&!taskFields(done,'full').includes('name="objects"'));
   check('card uses shared quantity',card(done).includes('123 obj'));
   const legacy=migrate({schema:1,tasks:[{rank:2,quantity:12,objects:34,annotationHours:50,status:'review',check:'ITRI 檢查'}]});
   check('legacy rank padded',legacy.tasks[0].rank==='002');
   check('legacy quantity retained with backup',legacy.tasks[0].quantity===12&&legacy.tasks[0].legacySnapshot.objects===34&&!('objects' in legacy.tasks[0]));
-  check('legacy hours not treated as manual',legacy.tasks[0].annotationHours===null&&legacy.tasks[0].totalHours===null);
-  check('legacy ITRI converted to flag',legacy.tasks[0].itriPending&&legacy.tasks[0].check==='未檢查');
+  check('legacy hours not treated as manual',legacy.tasks[0].annotationHours===undefined&&legacy.tasks[0].totalHours===null);
+  check('legacy ITRI converted to flag',legacy.tasks[0].check==='ITRI檢查');
   check('migration idempotent',migrate(legacy).tasks[0].legacySnapshot.objects===34);
   return passed;
 })()`, context);

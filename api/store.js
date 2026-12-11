@@ -1,19 +1,25 @@
 import { createHash } from 'node:crypto';
+import pg from 'pg';
+
+// A PostgreSQL DATE represents a calendar day, including in JSON responses.
+pg.types.setTypeParser(1082, value => value);
 
 export function fail(statusCode, message, details = {}) {
   throw Object.assign(new Error(message), {statusCode, details});
 }
 
-const taskFields = new Set('batch rank quantity annotator_id deadline started_at completed_at check_status check_result itri_pending annotation_hours total_hours'.split(' '));
+const taskFields = new Set('batch rank quantity annotator_id deadline started_at completed_at check_status check_result total_hours'.split(' '));
 const personFields = new Set(['name','student_number','email','enabled']);
 const moves = { backlog:['active'], active:['review','backlog'], review:['done','active'], done:['review'] };
 
 function validate(fields, task) {
+  if (fields.deadline != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.deadline)) fail(422,'Deadline 請填 YYYY-MM-DD 日期');
+  if (fields.completed_at != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.completed_at)) fail(422,'完成日期請填 YYYY-MM-DD');
   for (const [key, value] of Object.entries(fields)) {
-    if (['quantity','annotation_hours','total_hours'].includes(key)) {
+    if (['quantity','total_hours'].includes(key)) {
       if (value === null && key !== 'quantity') continue;
       if (!Number.isFinite(value) || value < 0 || (key === 'quantity' && !Number.isInteger(value))) fail(422,'數量或工時無效');
-    } else if (['enabled','itri_pending'].includes(key)) {
+    } else if (key==='enabled') {
       if (typeof value !== 'boolean') fail(422,'旗標須為布林值');
     } else if (key === 'annotator_id') {
       if (value !== null && !/^[1-9][0-9]*$/.test(String(value))) fail(422,'人員 ID 無效');
@@ -59,12 +65,12 @@ export async function mutate(pool, table, id, transition, body, actor, key) {
         if(!moves[from].includes(status)) fail(422,'無效的狀態轉換');
         to=status;
       } else if(from==='backlog' && fields.annotator_id) to='active';
-      if(Object.keys(moves).indexOf(to)<Object.keys(moves).indexOf(from) && !reason?.trim()) fail(422,'反向移動須填原因');
       if(to!==from) fields.status=to;
+      if(fields.check_status && fields.check_status!=='完成檢查')fields.check_result=null;
       if(to==='active' && !(fields.started_at??previous?.started_at)) fields.started_at=new Date();
       if(to==='backlog' && from==='active') Object.assign(fields,{annotator_id:null,deadline:null});
       if(to==='review' && from==='active') Object.assign(fields,{check_status:'未檢查',check_result:null});
-      if(to==='done' && from!=='done') fields.completed_at??=new Date();
+      if(to==='done' && from!=='done') fields.completed_at??=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
       if(from==='done' && to!=='done') fields.completed_at=null;
       if(fields.annotator_id && String(fields.annotator_id)!==previous?.annotator_id){
         const result=await client.query('SELECT enabled FROM annotators WHERE id=$1 FOR SHARE',[fields.annotator_id]);

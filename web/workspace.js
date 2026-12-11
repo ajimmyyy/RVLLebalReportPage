@@ -20,16 +20,16 @@ window.RVL = (() => {
   }
   const columns = {batch:'batch',rank:'rank',quantity:'quantity',person:'annotator_id',start:'started_at',
     deadline:'deadline',completed:'completed_at',check:'check_status',result:'check_result',
-    itriPending:'itri_pending',annotationHours:'annotation_hours',totalHours:'total_hours'};
+    totalHours:'total_hours'};
   const personColumns = {name:'name',student:'student_number',email:'email',enabled:'enabled'};
-  const dates = new Set(['start','deadline','completed']);
+  const dates = new Set(['start']);
   function fromApi(row, kind) {
     const item = {id:row.id,version:row.version,status:row.status,code:'RVL-'+row.id,
-      createdAt:row.created_at,updatedAt:row.updated_at,updatedBy:'管理員 #'+row.updated_by};
+      createdAt:row.created_at,updatedAt:row.updated_at,updatedBy:row.updated_by_name || '管理員 #'+row.updated_by};
     for (const [key,column] of Object.entries(kind==='tasks'?columns:personColumns)) {
       const value = row[column];
       if (dates.has(key)) item[key]=localTime(value);
-      else if (key==='annotationHours'||key==='totalHours') item[key]=value===null?null:Number(value);
+      else if (key==='totalHours') item[key]=value===null?null:Number(value);
       else item[key]=value??'';
     }
     return item;
@@ -47,7 +47,7 @@ window.RVL = (() => {
     connected=true;
     status('● 已連線');
     el('#workspace').hidden=false;
-    render();
+    if(!dragged)render();
   }
   function clearSession(){
     generation++;
@@ -55,11 +55,11 @@ window.RVL = (() => {
     if(el('#editor').open)el('#editor').close();
     state=empty();render();
     el('#identity').textContent='';
-    el('#workspace').hidden=true;el('#logout').hidden=true;el('#auth').hidden=false;
+    el('#google-button').hidden=false;
+    el('#workspace').hidden=true;el('#logout').hidden=true;
   }
   async function loginScreen(){
     clearSession();status('尚未登入');
-    el('#auth-message').textContent='請使用管理員 Google 帳號登入。';
     try {
       const {clientId}=await request('/login-config');
       if(!/^\d+(?:-[a-zA-Z0-9_-]+)?\.apps\.googleusercontent\.com$/.test(clientId)){
@@ -78,11 +78,11 @@ window.RVL = (() => {
         try {
           await request('/api/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential})});
           await restore();
-        }catch(error){el('#auth-message').textContent=error.message;}
+        }catch(error){toast(error.message);}
       }});
       el('#google-button').replaceChildren();
       google.accounts.id.renderButton(el('#google-button'),{theme:'filled_black',size:'large'});
-    }catch(error){el('#auth-message').textContent=error.message;}
+    }catch(error){toast(error.message);}
   }
   function connect(){
     stream?.close();
@@ -111,17 +111,19 @@ window.RVL = (() => {
     try{
       const user=await request('/api/session');
       el('#identity').textContent=user.display_name;
-      el('#logout').hidden=false;el('#auth').hidden=true;
+      el('#google-button').hidden=true;
+      el('#logout').hidden=false;
       status('同步中');connect();
     }catch(error){
       if(error.status===401)return loginScreen();
-      clearSession();status('連線失敗');el('#auth-message').textContent='無法連到工作空間，請重新連線。';
+      clearSession();status('連線失敗');toast('無法連到工作空間，請重新整理頁面。');
     }
   }
   async function save(kind, record, version){
     if(!connected)return '連線恢復後才能儲存。';
     if(saving)return '正在儲存，請稍候。';
     const original=state[kind].find(row=>row.id===record.id);
+    if(!original && version)return '此筆資料已移除，請關閉表單。';
     if(original && original.version!==version)return '資料已更新，請重新開啟最新版本。';
     const resource=kind==='tasks'?'tasks':'annotators';
     let path='/api/'+resource+(original?'/'+record.id:'');
@@ -144,6 +146,7 @@ window.RVL = (() => {
       const row=await request(path,{method,headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
       retries.delete(signature);
       const item=fromApi(row,kind);
+      item.updatedBy=el('#identity').textContent || item.updatedBy;
       const index=state[kind].findIndex(value=>value.id===item.id);
       if(index===-1)state[kind].push(item);
       else if(BigInt(state[kind][index].version)<=BigInt(item.version))state[kind][index]=item;
@@ -155,23 +158,27 @@ window.RVL = (() => {
     }finally{saving=false;}
   }
   function start(){
-    const originHint = document.createElement('details');
-    const heading = document.createElement('summary');
-    heading.textContent = '看不到 Google 登入按鈕或帳戶選擇器？';
-    const guidance = document.createElement('p');
-    guidance.textContent = '請確認此網站使用的 Google OAuth 網頁用戶端已將 ' +
-      location.origin + ' 加入「已授權的 JavaScript 來源」。儲存設定後重新整理此頁。';
-    originHint.append(heading, guidance);
-    el('#auth').append(originHint);
     setInterval(()=>{
       if(stream?.readyState===EventSource.OPEN && !document.hidden)stream.reconcile();
     },60000);
-    el('#retry').onclick=restore;
+
     el('#logout').onclick=async()=>{
       try{await request('/api/session',{method:'DELETE'});await loginScreen();}
       catch(error){toast(error.message);}
     };
     restore();
   }
-  return {start,save};
+  async function remove(kind,id,version){
+    if(!connected)throw new Error('連線恢復後才能移除。');
+    const resource=kind==='tasks'?'tasks':'annotators';
+    try{
+      await request('/api/'+resource+'/'+id,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({version})});
+      state[kind]=state[kind].filter(row=>row.id!==id);
+    }catch(error){
+      if(error.status===401)await loginScreen();
+      if(error.status===409 && stream)await snapshot(stream).catch(()=>{});
+      throw error;
+    }
+  }
+  return {start,save,remove};
 })();

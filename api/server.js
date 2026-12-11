@@ -25,7 +25,7 @@ for (const [field, variable] of Object.entries({host:'PGHOST',port:'PGPORT',data
 }
 const pool=new pg.Pool(database);
 const app=createApp({pool,adminEmails,clientId:audience,secureCookie:process.env.COOKIE_SECURE!=='false',verify:googleVerifier(audience)});
-await pool.query('SELECT version FROM schema_migrations WHERE version=2').then(r=>{if(!r.rowCount)throw new Error('請套用遷移 002');});
+await pool.query('SELECT version FROM schema_migrations WHERE version=5').then(r=>{if(!r.rowCount)throw new Error('請套用遷移 005');});
 await app.listen({host:process.env.HOST??'127.0.0.1',port:Number(process.env.PORT??3000)});
 console.log('RVL API listening at '+app.listeningOrigin);
 async function stop(){await app.close();await pool.end();}
