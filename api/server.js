@@ -1,12 +1,30 @@
 import pg from 'pg';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { googleVerifier } from './google.js';
 import { createApp } from './app.js';
 
-const audience=process.env.GOOGLE_CLIENT_ID;
-const adminEmails=new Set((process.env.ADMIN_EMAILS??'').toLowerCase().split(',').map(v=>v.trim()).filter(Boolean));
+const configPath = process.env.RVL_CONFIG_PATH || join(process.env.LOCALAPPDATA || join(homedir(), '.config'), 'RVLLabel', 'settings.json');
+let config = {};
+try {
+  config = JSON.parse(await readFile(configPath, 'utf8'));
+} catch (error) {
+  if (error.code !== 'ENOENT' || process.env.RVL_CONFIG_PATH) throw new Error('無法讀取本機配置檔，請檢查檔案與 JSON 格式。');
+}
+const audience = (process.env.GOOGLE_CLIENT_ID || config.googleClientId || '').trim();
+if(!/^\d+(?:-[a-zA-Z0-9_-]+)?\.apps\.googleusercontent\.com$/.test(audience??'')){
+  throw new Error('GOOGLE_CLIENT_ID 請使用 Google Cloud 核發的網頁應用程式用戶端 ID，再重新啟動 API。');
+}
+const adminList = process.env.ADMIN_EMAILS ?? (config.adminEmails || []).join(',');
+const adminEmails=new Set(adminList.toLowerCase().split(',').map(v=>v.trim()).filter(Boolean));
 if(!audience||!adminEmails.size)throw new Error('請設定 GOOGLE_CLIENT_ID 與 ADMIN_EMAILS');
-const pool=new pg.Pool();
-const app=createApp({pool,adminEmails,secureCookie:process.env.COOKIE_SECURE!=='false',verify:googleVerifier(audience)});
+const database = {...config.database};
+for (const [field, variable] of Object.entries({host:'PGHOST',port:'PGPORT',database:'PGDATABASE',user:'PGUSER',password:'PGPASSWORD'})) {
+  if (process.env[variable]) database[field] = process.env[variable];
+}
+const pool=new pg.Pool(database);
+const app=createApp({pool,adminEmails,clientId:audience,secureCookie:process.env.COOKIE_SECURE!=='false',verify:googleVerifier(audience)});
 await pool.query('SELECT version FROM schema_migrations WHERE version=2').then(r=>{if(!r.rowCount)throw new Error('請套用遷移 002');});
 await app.listen({host:process.env.HOST??'127.0.0.1',port:Number(process.env.PORT??3000)});
 console.log('RVL API listening at '+app.listeningOrigin);

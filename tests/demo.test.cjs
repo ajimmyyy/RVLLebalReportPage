@@ -27,7 +27,7 @@ const context = vm.createContext({
   confirm: () => true,
   FormData: class { constructor(form) { return Object.entries(form.values); } }
 });
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../demo/app.js'), 'utf8'), context);
 const passed = vm.runInContext(`(() => {
   const passed = [];
   const check = (name, value) => { if (!value) throw new Error(name); passed.push(name); };

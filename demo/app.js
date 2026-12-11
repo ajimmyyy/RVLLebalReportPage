@@ -14,13 +14,10 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp
 const number = value => Number(value || 0).toLocaleString('zh-TW');
 const localDate = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() + offset); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0,16); };
 function seed() {
-  const people = [
-    {id:'p1',name:'陳怡安',student:'R11342001',email:'yian.chen@example.edu',enabled:true},
-    {id:'p2',name:'林柏宇',student:'R11342002',email:'boyu.lin@example.edu',enabled:true},
-    {id:'p3',name:'王品涵',student:'R11342003',email:'pinhan.wang@example.edu',enabled:true},
-    {id:'p4',name:'張家維',student:'R11342004',email:'jiawei.chang@example.edu',enabled:true},
-    {id:'p5',name:'李思穎',student:'R11342005',email:'siying.lee@example.edu',enabled:false}
-  ];
+  const people = Array.from({length:5}, (_,index) => ({
+    id:'p'+(index+1), name:'示範人員 '+(index+1), student:'DEMO-'+(index+1),
+    email:'demo'+(index+1)+'@example.invalid', enabled:index<4
+  }));
   const rows = [
     ['道路場景 · 台北市區','A',320,'backlog','',0],['行人辨識 · 路口影像','B',180,'backlog','',0],['交通號誌 · 夜間場景','C',240,'backlog','',0],
     ['車輛辨識 · 快速道路','A',450,'active','p1',2],['道路場景 · 新竹市區','B',280,'active','p2',-1],['行人辨識 · 校園場景','B',160,'active','p3',4],
@@ -44,11 +41,12 @@ function migrate(value){
 }
 let storageOK = true;
 function readState() { try { const raw=localStorage.getItem(KEY); if(raw){const value=JSON.parse(raw);if([1,2].includes(value.schema)&&Array.isArray(value.tasks)&&Array.isArray(value.people))return migrate(value);} }catch{storageOK=false;} return seed(); }
-let state = readState();
+const online = window.RVL;
+let state = online ? {people:[],tasks:[]} : readState();
 let page='board', query='', personFilter='', statusFilter='', dateField='createdAt', dateFrom='', dateTo='', editing=null, selected=new Set(), toastTimer;
 function persist(next) { try { localStorage.setItem(KEY,JSON.stringify(next));storageOK=true; }catch{storageOK=false;toast('無法寫入本機儲存；本次變更僅保留到頁面關閉。');} state=next;render(); }
 function toast(message){$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3500);}
-function fresh(){if(!storageOK)return state;try{const raw=localStorage.getItem(KEY);return raw?migrate(JSON.parse(raw)):state;}catch{return state;}}
+function fresh(){if(online)return state;if(!storageOK)return state;try{const raw=localStorage.getItem(KEY);return raw?migrate(JSON.parse(raw)):state;}catch{return state;}}
 function saveRecord(kind, record, version){const next=fresh();const list=next[kind];const index=list.findIndex(x=>x.id===record.id);if(index>=0&&list[index].version!==version){state=next;render();return '這筆資料已在其他分頁更新，請關閉後重新開啟再修改。';}if(kind==='tasks'){record={...record,batch:record.batch.trim(),rank:String(record.rank)};if(!validRank(record.rank))return 'Rank 必須為三位數，例如 001、002。';if(list.some(t=>t.id!==record.id&&t.batch.trim()===record.batch&&t.rank===record.rank))return '資料批次＋rank 已存在，請使用不同組合。';}const stamped={...record,createdAt:index>=0?(list[index].createdAt??null):new Date().toISOString(),updatedAt:new Date().toISOString(),updatedBy:currentAdmin.name,updatedById:currentAdmin.id};if(index>=0)list[index]={...stamped,version:(version||0)+1};else list.push({...stamped,version:1});persist(next);return '';}
 function personName(id){return state.people.find(p=>p.id===id)?.name||'尚未指派';}
 function options(values,current,placeholder){return (placeholder!==undefined?`<option value="">${esc(placeholder)}</option>`:'')+values.map(v=>{const [value,label]=Array.isArray(v)?v:[v,v];return `<option value="${esc(value)}" ${value===current?'selected':''}>${esc(label)}</option>`;}).join('');}
@@ -159,7 +157,7 @@ function validateTask(t,old,reason){
   return '';
 }
 function transition(t,old,reason){const now=localDate();if(t.status==='active'&&(old.status!=='active'||t.person!==old.person)){t.start=t.start||now;}if(t.status==='backlog'&&old.status!=='backlog'){t.person='';t.deadline='';}if(t.status==='review'&&old.status!=='review'&&old.status!=='done'){t.check='未檢查';t.result='';}if(t.status==='done')t.completed=t.completed||now;else t.completed='';t.history=[...(old.history||[]),{at:now,from:old.status,to:t.status,reason}];return t;}
-$('#edit-form').addEventListener('submit',event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.target));const old=editing.original;let record={...old,...values},error='';if(editing.kind==='tasks'){record=prepareTask(values,old,editing.target);error=validateTask(record,old,values.reason||'');if(!error)record=transition(record,old,values.reason||'');}else{record.name=values.name.trim();record.student=values.student.trim();record.email=values.email.trim();record.enabled=values.enabled==='true';if(!record.name||!record.student)error='姓名與學號不可為空白。';else if(fresh().people.some(p=>p.id!==record.id&&p.student===record.student))error='此學號已存在，請確認。';}if(!error)error=saveRecord(editing.kind,record,old.version);if(error){$('#form-error').textContent=error;return;}$('#editor').close();if(storageOK)toast('已儲存變更');});
+$('#edit-form').addEventListener('submit',async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.target));const old=editing.original;let record={...old,...values},error='';if(editing.kind==='tasks'){record=prepareTask(values,old,editing.target);error=validateTask(record,old,values.reason||'');if(!error)record=transition(record,old,values.reason||'');}else{record.name=values.name.trim();record.student=values.student.trim();record.email=values.email.trim();record.enabled=values.enabled==='true';if(!record.name||!record.student)error='姓名與學號不可為空白。';else if(fresh().people.some(p=>p.id!==record.id&&p.student===record.student))error='此學號已存在，請確認。';}if(!error)error=online ? await online.save(editing.kind,record,old.version) : saveRecord(editing.kind,record,old.version);if(error){$('#form-error').textContent=error;return;}$('#editor').close();if(storageOK)toast('已儲存變更');});
 function navigate(){page=['board','data','people'].includes(location.hash.slice(1))?location.hash.slice(1):'board';query='';personFilter='';statusFilter='';selected.clear();$('#search').value='';render();}
 window.addEventListener('hashchange',navigate);
 $('#search').addEventListener('input',e=>{query=e.target.value.trim().toLowerCase();render();});
@@ -169,23 +167,25 @@ $('#create').onclick=()=>page==='people'?openPerson():openTask();
 $('#close-dialog').onclick=$('#cancel-dialog').onclick=()=>$('#editor').close();
 $('#view').addEventListener('click',e=>{const edit=e.target.closest('[data-edit]'),person=e.target.closest('[data-person]'),cardEl=e.target.closest('.task-card');if(edit)openTask(edit.dataset.edit);else if(person)openPerson(person.dataset.person);else if(e.target.closest('[data-new]'))openTask();else if(cardEl&&!e.target.closest('select,input,button,label'))openTask(cardEl.dataset.id);});
 $('#view').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.task-card')){e.preventDefault();openTask(e.target.dataset.id);}});
-$('#view').addEventListener('change',e=>{const el=e.target;if(el.matches('[data-inline]')){const old=state.tasks.find(t=>t.id===el.dataset.id);if(el.dataset.inline==='person'&&el.value&&old.status==='backlog'){const personId=el.value;render();openTask(old.id,'active');$('#form-fields select[name="person"]').value=personId;return;}let updated={...old,[el.dataset.inline]:el.dataset.inline==='itriPending'?el.checked:el.value};const error=validateTask(updated,old,'')||saveRecord('tasks',updated,old.version);if(error){render();toast(error);}else if(storageOK)toast('已更新'+(el.dataset.inline==='person'?'指派人員，已開始標註':'檢查資訊'));}if(el.matches('[data-select]')){el.checked?selected.add(el.dataset.select):selected.delete(el.dataset.select);renderData();}if(el.id==='select-all'){filteredTasks().forEach(t=>el.checked?selected.add(t.id):selected.delete(t.id));renderData();}});
+$('#view').addEventListener('change',async e=>{const el=e.target;if(el.matches('[data-inline]')){const old=state.tasks.find(t=>t.id===el.dataset.id);if(el.dataset.inline==='person'&&el.value&&old.status==='backlog'){const personId=el.value;render();openTask(old.id,'active');$('#form-fields select[name="person"]').value=personId;return;}let updated={...old,[el.dataset.inline]:el.dataset.inline==='itriPending'?el.checked:el.value};const error=validateTask(updated,old,'')||(online ? await online.save('tasks',updated,old.version) : saveRecord('tasks',updated,old.version));if(error){render();toast(error);}else if(storageOK)toast('已更新'+(el.dataset.inline==='person'?'指派人員，已開始標註':'檢查資訊'));}if(el.matches('[data-select]')){el.checked?selected.add(el.dataset.select):selected.delete(el.dataset.select);renderData();}if(el.id==='select-all'){filteredTasks().forEach(t=>el.checked?selected.add(t.id):selected.delete(t.id));renderData();}});
 let dragged=null;
 $('#view').addEventListener('dragstart',e=>{if(e.target.closest('select,input,button')){e.preventDefault();return;}const cardEl=e.target.closest('.task-card');if(!cardEl)return;dragged=cardEl.dataset.id;e.dataTransfer.setData('text/plain',dragged);e.dataTransfer.effectAllowed='move';cardEl.classList.add('dragging');});
 $('#view').addEventListener('dragover',e=>{const col=e.target.closest('.column');if(col&&dragged){e.preventDefault();e.dataTransfer.dropEffect='move';document.querySelectorAll('.column').forEach(c=>c.classList.toggle('drag-over',c===col));}});
 $('#view').addEventListener('dragend',()=>{dragged=null;document.querySelectorAll('.drag-over,.dragging').forEach(el=>el.classList.remove('drag-over','dragging'));});
-$('#view').addEventListener('drop',e=>{e.preventDefault();const col=e.target.closest('.column');const task=state.tasks.find(t=>t.id===dragged);document.querySelectorAll('.drag-over,.dragging').forEach(el=>el.classList.remove('drag-over','dragging'));dragged=null;if(!col||!task||col.dataset.status===task.status)return;const target=col.dataset.status;const allowed={backlog:['active'],active:['backlog','review'],review:['active','done'],done:['review']};if(!allowed[task.status].includes(target)){toast('無法跨越流程，請先移至下一個工作狀態。');return;}if(task.status==='active'&&target==='review'){const error=saveRecord('tasks',transition({...task,status:target},task,''),task.version);toast(error||'已移至檢查中');}else openTask(task.id,target);});
-$('#reset').onclick=()=>{if(confirm('將清除這個 Demo 的本機修改並還原範例資料，確定繼續？')){$('#editor').close();selected.clear();persist(seed());if(storageOK)toast('已還原範例資料');}};
-window.addEventListener('storage',e=>{if(e.key===KEY){state=readState();render();toast($('#editor').open?'其他分頁已更新資料，儲存時將檢查是否衝突。':'已同步同一瀏覽器的其他分頁');}});
+$('#view').addEventListener('drop',async e=>{e.preventDefault();const col=e.target.closest('.column');const task=state.tasks.find(t=>t.id===dragged);document.querySelectorAll('.drag-over,.dragging').forEach(el=>el.classList.remove('drag-over','dragging'));dragged=null;if(!col||!task||col.dataset.status===task.status)return;const target=col.dataset.status;const allowed={backlog:['active'],active:['backlog','review'],review:['active','done'],done:['review']};if(!allowed[task.status].includes(target)){toast('無法跨越流程，請先移至下一個工作狀態。');return;}if(task.status==='active'&&target==='review'){const updated=transition({...task,status:target},task,'');const error=online ? await online.save('tasks',updated,task.version) : saveRecord('tasks',updated,task.version);toast(error||'已移至檢查中');}else openTask(task.id,target);});
+if(!online)$('#reset').onclick=()=>{if(confirm('將清除這個 Demo 的本機修改並還原範例資料，確定繼續？')){$('#editor').close();selected.clear();persist(seed());if(storageOK)toast('已還原範例資料');}};
+window.addEventListener('storage',e=>{if(!online&&e.key===KEY){state=readState();render();toast($('#editor').open?'其他分頁已更新資料，儲存時將檢查是否衝突。':'已同步同一瀏覽器的其他分頁');}});
 $('#today').textContent=new Date().toLocaleDateString('zh-TW',{year:'numeric',month:'2-digit',day:'2-digit'});
-try{if(!localStorage.getItem(KEY))localStorage.setItem(KEY,JSON.stringify(state));}catch{storageOK=false;}
+try{if(!online&&!localStorage.getItem(KEY))localStorage.setItem(KEY,JSON.stringify(state));}catch{storageOK=false;}
 navigate();
 if(!storageOK)toast('本機儲存無法使用；本次操作將只保留於記憶體。');
 
-$('#admin-select').innerHTML=options(admins.map(a=>[a.id,a.name]),currentAdmin.id);
-$('#admin-select').addEventListener('change',event=>{currentAdmin=admins.find(a=>a.id===event.target.value)||admins[0];toast('目前操作身分：'+currentAdmin.name+'（模擬）');});
+if(!online)$('#admin-select').innerHTML=options(admins.map(a=>[a.id,a.name]),currentAdmin.id);
+if(!online)$('#admin-select').addEventListener('change',event=>{currentAdmin=admins.find(a=>a.id===event.target.value)||admins[0];toast('目前操作身分：'+currentAdmin.name+'（模擬）');});
 $('#form-fields').addEventListener('change',event=>{if(editing?.kind==='tasks'&&event.target.name==='person'&&event.target.value&&editing.original.status==='backlog'){const statusInput=$('#form-fields select[name="status"]');if(statusInput)statusInput.value='active';}});
 setInterval(()=>{if(!$('#editor').open&&!dragged&&document.activeElement?.tagName!=='SELECT')render();},30000);
 
 for(const id of ['date-field','date-from','date-to'])$('#'+id).addEventListener('change',()=>{dateField=$('#date-field').value;dateFrom=$('#date-from').value;dateTo=$('#date-to').value;render();});
 $('#clear-dates').addEventListener('click',()=>{dateFrom='';dateTo='';$('#date-from').value='';$('#date-to').value='';render();});
+
+if(online)online.start();

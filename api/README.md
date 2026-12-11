@@ -1,19 +1,14 @@
 # RVL 管理 API
 
+啟動服務後，從瀏覽器開啟服務根網址即可進入共用工作空間。工作看板、資料管理及人員管理共用 Google 登入、API 儲存、SSE 通知及重連校正。開啟中的表單會保留輸入並提示版本衝突。單獨開啟 demo/index.html 則使用本機範例資料。
+
 後端使用 Node.js 22、Fastify 與 PostgreSQL 17。所有管理員權限相同，正式登入驗證 Google ID token，並核對設定的管理員郵件清單。
 
 ## 本機啟動
 
-於專案根目錄執行。首次安裝套件使用 `npm ci`。本機既有開發庫已套用 db/001_initial.sql 與 db/002_api_requests.sql。其他空庫需依序執行這兩份 SQL。
+本機配置檔位於 %LOCALAPPDATA%\RVLLabel\settings.json，亦可用 RVL_CONFIG_PATH 指向部署主機上的私有檔案。JSON 欄位包括 googleClientId、adminEmails（陣列）及 database（host、port、database、user、password）。請將實際配置檔保存在儲存庫之外。環境變數可覆寫對應設定。於專案根目錄執行。首次安裝套件使用 `npm ci`。本機既有開發庫已套用 db/001_initial.sql 與 db/002_api_requests.sql。其他空庫需依序執行這兩份 SQL。
 
 ```powershell
-$env:PGHOST='127.0.0.1'
-$env:PGPORT='55432'
-$env:PGDATABASE='rvl_label'
-$env:PGUSER='rvl_owner'
-$env:PGPASSWORD=[IO.File]::ReadAllText((Join-Path $PWD '.local-db/password'))
-$env:GOOGLE_CLIENT_ID='填入網站的 Google Client ID'
-$env:ADMIN_EMAILS='填入三個管理員郵件，以逗號分隔'
 & .local-db/node-v22.22.0-win-x64/node.exe api/server.js
 ```
 
@@ -50,7 +45,7 @@ $env:ADMIN_EMAILS='填入三個管理員郵件，以逗號分隔'
 
 ## API 功能測試
 
-使用上述 PG 環境變數，測試帳號需有建立 schema 權限。執行 `npm test` 或：
+使用 db/README.md 的 PowerShell 指令載入 PG 環境變數，測試帳號需有建立 schema 權限。執行 `npm test` 或：
 
 ```powershell
 & .local-db/node-v22.22.0-win-x64/node.exe --test tests/api.test.js

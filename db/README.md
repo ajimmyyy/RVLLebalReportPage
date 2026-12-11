@@ -1,13 +1,18 @@
 # PostgreSQL 資料庫
 
-本機開發庫為 `rvl_label`，位於 `127.0.0.1:55432`。可攜版執行檔、資料目錄及本機密碼位於已排除版本控制的 `.local-db/`。請從專案根目錄執行下列 PowerShell 指令。
+本機開發庫為 `rvl_label`，位於 `127.0.0.1:55432`。可攜版執行檔及資料目錄位於已排除版本控制的 `.local-db/`。請從專案根目錄執行下列 PowerShell 指令。
 
 連線與驗證：
 
 ```powershell
-$env:PGPASSWORD = [IO.File]::ReadAllText((Join-Path $PWD '.local-db/password'))
+$db = (Get-Content -Raw -Encoding UTF8 (Join-Path $env:LOCALAPPDATA 'RVLLabel/settings.json') | ConvertFrom-Json).database
+$env:PGHOST=$db.host
+$env:PGPORT=$db.port
+$env:PGDATABASE=$db.database
+$env:PGUSER=$db.user
+$env:PGPASSWORD=$db.password
 $env:PGCLIENTENCODING = 'UTF8'
-$pgArgs = @('-h','127.0.0.1','-p','55432','-U','rvl_owner','-d','rvl_label','-X','-v','ON_ERROR_STOP=1')
+$pgArgs = @('-X','-v','ON_ERROR_STOP=1')
 & ./.local-db/pgsql/bin/psql.exe @pgArgs -f db/verify.sql
 ```
 

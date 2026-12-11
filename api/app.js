@@ -1,8 +1,9 @@
 import Fastify from 'fastify';
+import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { mutate, fail } from './store.js';
 
-export function createApp({pool, verify, adminEmails, secureCookie=true}) {
+export function createApp({pool, verify, adminEmails, secureCookie=true, clientId=''}) {
   const app=Fastify({bodyLimit:65536});
   const sessions=new Map();
   const streams=new Map();
@@ -25,12 +26,25 @@ export function createApp({pool, verify, adminEmails, secureCookie=true}) {
     reply.code(status).send({error:status>=500?'服務暫時無法處理請求':message,...error.details});
   });
   app.addHook('preHandler',async request=>{
+    if(request.routeOptions.config.publicAsset)return;
     if(request.url.split('?')[0]==='/api/health'||(request.method==='POST'&&request.url==='/api/session'))return;
     const token=request.headers.cookie?.match(/(?:^|;\s*)rvl_session=([a-f0-9]+)/)?.[1];
     const session=sessions.get(token);
     if(!session||session.until<=Date.now())fail(401,'請登入');
     request.admin=session.admin;request.token=token;
   });
+  const assets = {
+    '/':['../web/index.html','text/html'],
+    '/workspace.js':['../web/workspace.js','application/javascript'],
+    '/app.js':['../demo/app.js','application/javascript'],
+    '/styles.css':['../demo/styles.css','text/css'],
+    '/dark.css':['../demo/dark.css','text/css']
+  };
+  for(const [path,[file,type]] of Object.entries(assets)){
+    app.get(path,{config:{publicAsset:true}},async(_,reply)=>
+      reply.type(type+'; charset=utf-8').send(await readFile(new URL(file,import.meta.url))));
+  }
+  app.get('/login-config',{config:{publicAsset:true}},async()=>({clientId}));
   app.get('/api/health',async()=>{await pool.query('SELECT 1');return {ok:true};});
   app.post('/api/session',async(req,reply)=>{
     if(typeof req.body?.credential!=='string')fail(400,'缺少 Google 憑證');
