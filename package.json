@@ -1,0 +1,8 @@
+{
+  "name": "rvl-label-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"start":"node api/server.js","test":"node --test tests/api.test.js"},
+  "dependencies": {"fastify":"^5.0.0","pg":"^8.0.0","google-auth-library":"^10.0.0"}
+}

@@ -1,0 +1,84 @@
+import { createHash } from 'node:crypto';
+
+export function fail(statusCode, message, details = {}) {
+  throw Object.assign(new Error(message), {statusCode, details});
+}
+
+const taskFields = new Set('batch rank quantity annotator_id deadline started_at completed_at check_status check_result itri_pending annotation_hours total_hours'.split(' '));
+const personFields = new Set(['name','student_number','email','enabled']);
+const moves = { backlog:['active'], active:['review','backlog'], review:['done','active'], done:['review'] };
+
+function validate(fields, task) {
+  for (const [key, value] of Object.entries(fields)) {
+    if (['quantity','annotation_hours','total_hours'].includes(key)) {
+      if (value === null && key !== 'quantity') continue;
+      if (!Number.isFinite(value) || value < 0 || (key === 'quantity' && !Number.isInteger(value))) fail(422,'數量或工時無效');
+    } else if (['enabled','itri_pending'].includes(key)) {
+      if (typeof value !== 'boolean') fail(422,'旗標須為布林值');
+    } else if (key === 'annotator_id') {
+      if (value !== null && !/^[1-9][0-9]*$/.test(String(value))) fail(422,'人員 ID 無效');
+    } else if (value !== null && typeof value !== 'string') fail(422,'欄位須為文字');
+  }
+  if ('rank' in fields && !/^[0-9]{3}$/.test(fields.rank)) fail(422,'rank 必須為三位數');
+  if (!task && 'email' in fields && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email)) fail(422,'郵件格式錯誤');
+}
+
+export async function mutate(pool, table, id, transition, body, actor, key) {
+  const task = table === 'tasks';
+  const allowed = task ? taskFields : personFields;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400,'請提供 JSON 物件');
+  const {version, reason, status, ...fields} = body;
+  if (reason !== undefined && typeof reason !== 'string') fail(422,'原因須為文字');
+  if ((!transition && status !== undefined) || Object.keys(fields).some(k=>!allowed.has(k))) fail(422,'含有不可修改的欄位');
+  if (id && !/^[1-9][0-9]*$/.test(String(version))) fail(422,'必須提供讀取時的 version');
+  if (id && !transition && !Object.keys(fields).length) fail(422,'請提供修改欄位');
+  validate(fields,task);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (key) {
+      if (typeof key !== 'string' || key.length>200) fail(400,'Idempotency-Key 無效');
+      const fingerprint=createHash('sha256').update(JSON.stringify([table,id,transition,body])).digest('hex');
+      await client.query('INSERT INTO api_requests(actor_id,request_key,fingerprint) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[actor,key,fingerprint]);
+      const {rows:[entry]}=await client.query('SELECT * FROM api_requests WHERE actor_id=$1 AND request_key=$2 FOR UPDATE',[actor,key]);
+      if(entry.fingerprint!==fingerprint) fail(409,'請求識別碼已用於其他操作');
+      if(entry.response){await client.query('COMMIT');return {record:entry.response,replay:true};}
+    }
+    await client.query("SELECT set_config('rvl.actor_id',$1,true),set_config('rvl.reason',$2,true)",[actor,reason??'']);
+    let previous;
+    if(id){
+      const result=await client.query('SELECT * FROM '+table+' WHERE id=$1 FOR UPDATE',[id]);
+      previous=result.rows[0];
+      if(!previous) fail(404,'找不到紀錄');
+      if(String(version)!==previous.version) fail(409,'資料已修改',{currentVersion:previous.version});
+    }
+    if(task){
+      const from=previous?.status??'backlog';
+      let to=from;
+      if(transition){
+        if(!moves[from].includes(status)) fail(422,'無效的狀態轉換');
+        to=status;
+      } else if(from==='backlog' && fields.annotator_id) to='active';
+      if(Object.keys(moves).indexOf(to)<Object.keys(moves).indexOf(from) && !reason?.trim()) fail(422,'反向移動須填原因');
+      if(to!==from) fields.status=to;
+      if(to==='active' && !(fields.started_at??previous?.started_at)) fields.started_at=new Date();
+      if(to==='backlog' && from==='active') Object.assign(fields,{annotator_id:null,deadline:null});
+      if(to==='review' && from==='active') Object.assign(fields,{check_status:'未檢查',check_result:null});
+      if(to==='done' && from!=='done') fields.completed_at??=new Date();
+      if(from==='done' && to!=='done') fields.completed_at=null;
+      if(fields.annotator_id && String(fields.annotator_id)!==previous?.annotator_id){
+        const result=await client.query('SELECT enabled FROM annotators WHERE id=$1 FOR SHARE',[fields.annotator_id]);
+        if(!result.rows[0]?.enabled) fail(422,'請選擇啟用中的人員');
+      }
+    }
+    const names=Object.keys(fields), values=Object.values(fields);
+    if(!names.length) fail(422,'缺少必填欄位');
+    const params=names.map((_,i)=>'$'+(i+1));
+    const sql=id?'UPDATE '+table+' SET '+names.map((k,i)=>k+'='+params[i]).join(',')+' WHERE id=$'+(values.length+1):
+      'INSERT INTO '+table+' ('+names.join(',')+') VALUES ('+params.join(',')+')';
+    const {rows:[record]}=await client.query(sql+' RETURNING *',id?[...values,id]:values);
+    if(key)await client.query('UPDATE api_requests SET response=$3 WHERE actor_id=$1 AND request_key=$2',[actor,key,record]);
+    await client.query('COMMIT');
+    return {record,replay:false};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+}
