@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Board} from './Board';
+import {Calendar} from './Calendar';
 import {DataList,PeopleList} from './Lists';
 import {Editor,Options,statusOptions} from './Editor';
 import {PersonSelect} from './PersonSelect';
@@ -11,7 +12,7 @@ import type {EditorState,Kind,Status,Task} from './model';
 import './styles.css';
 import './dark.css';
 
-const labels={board:'工作看板',data:'資料管理',people:'標註人員'};
+const labels={board:'工作看板',data:'資料管理',people:'標註人員',calendar:'工作日曆'};
 type Page=keyof typeof labels;
 const currentPage=():Page=>{
   const hash=location.hash.slice(1);
@@ -53,7 +54,7 @@ function App(){
   const query=search.trim().toLowerCase();
   const tasks=data.tasks.filter(task=>(!assignee||task.annotator_id===assignee)&&(!stage||task.status===stage)
     &&[task.batch,task.rank,personName(data.people,task.annotator_id)].some(value=>value.toLowerCase().includes(query)));
-  const create=()=>setEditor(page==='people'?{kind:'people',row:null}:{kind:'tasks',row:null,full:page==='data'});
+  const create=()=>setEditor(page==='people'?{kind:'people',row:null}:{kind:'tasks',row:null,full:page!=='board'});
   async function change(task:Task,values:Record<string,unknown>,target?:Status){
     try{await write('tasks',target?'POST':'PATCH',task.id,{...values,version:task.version},target);notify('已更新');}
     catch(error){notify(message(error));}
@@ -75,6 +76,7 @@ function App(){
         <a href="#board" data-page="board" className={page==='board'?'active':undefined}><span aria-hidden="true">▦</span>工作看板<span className="nav-count">{data.tasks.length}</span></a>
         <a href="#data" data-page="data" className={page==='data'?'active':undefined}><span aria-hidden="true">▤</span>資料管理</a>
         <a href="#people" data-page="people" className={page==='people'?'active':undefined}><span className="person-icon" aria-hidden="true"/>標註人員</a>
+        <a href="#calendar" data-page="calendar" className={page==='calendar'?'active':undefined}><span className="calendar-icon" aria-hidden="true"/>工作日曆</a>
       </nav>
     </aside>
     <main><header className="topbar"><div>工作空間 <span>/</span> <strong>{labels[page]}</strong></div>
@@ -88,6 +90,7 @@ function App(){
           <TimeCalculator/>
           <button className="button primary" id="create" onClick={create}>{page==='people'?'＋ 新增人員':'＋ 新增資料'}</button>
         </div></section>
+        {page==='calendar'?<Calendar data={data} today={date} edit={setEditor}/>:<>
         <section className="stats" aria-label="工作統計">{stats.map(([label,count,note])=><article className="stat" key={label}><span className="stat-label">{label}</span><div className="stat-value">{count}<small>份</small></div>{note&&<div className="stat-note">{note}</div>}</article>)}</section>
         <section className="work-area"><div className="toolbar"><div className="filters"><label className="search"><span aria-hidden="true">⌕</span>
           <input id="search" type="search" aria-label="搜尋" placeholder={page==='people'?'搜尋姓名、學號、電子郵件…':'搜尋批次、標註人員…'} value={search} onChange={e=>setSearch(e.target.value)}/></label>
@@ -97,8 +100,8 @@ function App(){
         </div></div>
           {page==='board'&&<Board data={data} tasks={tasks} counts={counts} overall={rates.overall} members={rates.members} edit={setEditor} change={change}/>}
           {page==='data'&&<DataList data={data} tasks={tasks} edit={setEditor} remove={remove} saving={saving}/>}
-          {page==='people'&&<PeopleList data={data} query={query} members={rates.members} edit={setEditor} remove={remove} saving={saving}/>}
-        </section>
+          {page==='people'&&<PeopleList data={data} query={query} members={rates.members} memberHours={rates.memberHours} edit={setEditor} remove={remove} saving={saving}/>}
+        </section></>}
       </div>}
     </main>
     {admin&&editor&&<Editor editor={editor} data={data} counts={counts} saving={saving} onClose={()=>setEditor(null)} save={async(...args)=>{await write(...args);notify('已儲存變更');}}/>}

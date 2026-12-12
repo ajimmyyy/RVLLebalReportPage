@@ -57,11 +57,25 @@ export function productivity(tasks:Task[]) {
       totals.set(task.annotator_id,member);
     }
   }
-  return {overall:hours?objects/hours:null,members:new Map([...totals].map(([id,entry])=>[id,entry.objects/entry.hours]))};
+  return {
+    overall:hours?objects/hours:null,
+    members:new Map([...totals].map(([id,entry])=>[id,entry.objects/entry.hours])),
+    memberHours:new Map([...totals].map(([id,entry])=>[id,entry.hours])),
+  };
 }
 
-export function boardColumn(tasks:Task[],status:Status) {
+const personOrder=new Intl.Collator('zh-TW',{numeric:true});
+
+export function boardColumn(tasks:Task[],status:Status,people:Person[]) {
+  const names=new Map(people.map(person=>[person.id,person.name]));
   return tasks.filter(task=>task.status===status).sort((a,b)=>{
+    if((status==='active'||status==='review')&&a.annotator_id!==b.annotator_id){
+      const left=names.get(a.annotator_id??'');
+      const right=names.get(b.annotator_id??'');
+      const order=Number(!left)-Number(!right)||personOrder.compare(left??'',right??'')
+        ||personOrder.compare(a.annotator_id??'',b.annotator_id??'');
+      if(order)return order;
+    }
     if(status==='review'){
       const unchecked=Number(b.check_status==='未檢查')-Number(a.check_status==='未檢查');
       if(unchecked)return unchecked;

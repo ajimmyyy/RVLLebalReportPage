@@ -24,13 +24,17 @@ export function PersonSelect({people,counts,current,filter,className='',...props
     {options.map(person=>{
       const name=person.name+(filter?'':person.is_administrator?'（原指派）':person.enabled?'':'（停用）');
       const workload=counts.get(person.id);
+      const idle=!filter&&person.enabled&&!person.is_administrator&&!workload?.active&&!workload?.returned;
       return <option key={person.id} value={person.id}>
         {name}
         {customizable
-          ? <span className="person-counts">{categories.map(([category,label])=>
-            <span key={category} className={'person-count '+category}>{label} {workload?.[category]??0}</span>
-          )}</span>
-          : categories.map(([category,label,color])=>`  ${color}${label} ${workload?.[category]??0}`).join('')}
+          ? <span className="person-counts">
+            {idle&&<span className="person-count idle">空閒</span>}
+            {categories.map(([category,label])=>
+              <span key={category} className={'person-count '+category}>{label} {workload?.[category]??0}</span>
+            )}
+          </span>
+          : (idle?'  【空閒】':'')+categories.map(([category,label,color])=>`  ${color}${label} ${workload?.[category]??0}`).join('')}
       </option>;
     })}
   </select>;

@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {dateTime,format,overdue,personName,rate,rateLabel,statuses,taskDurationLabel} from './model';
+import {dateTime,durationLabel,format,overdue,personName,rate,rateLabel,statuses,taskDurationLabel} from './model';
 import type {EditorState,Kind,Person,Snapshot,Task} from './model';
 import {PersonAvatar} from './PersonAvatar';
 
@@ -54,14 +54,15 @@ export function DataList({data,tasks,edit,remove,saving}:{data:Snapshot;tasks:Ta
   </div><footer className="page-footer">顯示 {visible.length} 份，資料庫共 {data.tasks.length} 份</footer></>;
 }
 
-export function PeopleList({data,query,members,edit,remove,saving}:{data:Snapshot;query:string;members:Map<string,number>;edit:(editor:EditorState)=>void;remove:Remove;saving:boolean}){
+export function PeopleList({data,query,members,memberHours,edit,remove,saving}:{data:Snapshot;query:string;members:Map<string,number>;memberHours:Map<string,number>;edit:(editor:EditorState)=>void;remove:Remove;saving:boolean}){
   const annotators=data.people.filter(p=>!p.is_administrator);
   const people=annotators.filter(p=>[p.name,p.email,p.student_number].some(value=>value.toLowerCase().includes(query)));
-  return <><div className="table-shell"><table><thead><tr>{['標註人員','學號','電子郵件','人員狀態','標註中','檢查中','已完成','個人效率'].map(title=><th key={title}>{title}</th>)}<th className="remove-cell">操作</th></tr></thead>
+  return <><div className="table-shell"><table><thead><tr>{['標註人員','學號','電子郵件','人員狀態','標註中','檢查中','已完成','總標註時間','個人效率'].map(title=><th key={title}>{title}</th>)}<th className="remove-cell">操作</th></tr></thead>
     <tbody>{people.map(p=><tr key={p.id} data-person-row={p.id} onClick={()=>edit({kind:'people',row:p})}>
       <td><button className="people-name batch-link"><PersonAvatar id={p.id} name={p.name}/>{p.name}</button></td>
       <td>{p.student_number}</td><td>{p.email}</td><td><span className={'badge '+(p.enabled?'enabled':'disabled')}>{p.enabled?'啟用':'停用'}</span></td>
       {(['active','review','done'] as const).map(status=><td key={status}>{data.tasks.filter(t=>t.annotator_id===p.id&&t.status===status).length}</td>)}
+      <td>{durationLabel(Math.round((memberHours.get(p.id)??0)*60))}</td>
       <td>{rateLabel(members.get(p.id))}</td><td className="remove-cell" onClick={e=>e.stopPropagation()}><Removal kind="people" row={p} remove={remove} saving={saving}/></td>
     </tr>)}</tbody></table>{!people.length&&<div className="empty-state">找不到符合的人員。</div>}</div>
     <footer className="page-footer">共 {people.length} 位標註人員 · {annotators.filter(p=>p.enabled).length} 位啟用中</footer></>;

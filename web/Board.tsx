@@ -15,7 +15,7 @@ export function Board({data,tasks,counts,overall,members,edit,change}:{data:Snap
     else edit({kind:'tasks',row:task,target});
   }
   return <><div className="board">{(Object.keys(statuses) as Status[]).map(status=>{
-    const group=boardColumn(tasks,status);
+    const group=boardColumn(tasks,status,data.people);
     return <section key={status} className={'column'+(hover===status?' drag-over':'')} data-status={status} aria-label={statuses[status]}
       onDragOver={event=>{
         if(!dragged||!moves[dragged.status].includes(status)){setHover(null);return;}
