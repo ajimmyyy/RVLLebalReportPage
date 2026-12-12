@@ -1,6 +1,6 @@
 /* Shared API workspace. Loaded before the three page views. */
 window.RVL = (() => {
-  let stream, googleLoader, connected = false, saving = false, generation = 0;
+  let stream, googleLoader, connected = false, saving = false, generation = 0, sessionEpoch = 0, appliedRevision = 0;
   const retries = new Map();
   const el = selector => document.querySelector(selector);
   const empty = () => ({tasks: [], people: []});
@@ -8,8 +8,9 @@ window.RVL = (() => {
 
   async function request(path, options = {}) {
     const response = await fetch(path, {cache: 'no-store', ...options});
-    const body = response.status === 204 ? null : await response.json();
+    const body = response.status === 204 ? null : await response.json().catch(()=>null);
     if (!response.ok) throw Object.assign(new Error(body?.error || '請求失敗'), {status: response.status});
+    if(response.status!==204 && body===null)throw new Error('伺服器回傳的資料格式不正確。');
     return body;
   }
   function localTime(value) {
@@ -40,9 +41,12 @@ window.RVL = (() => {
     const [tasks,people] = await Promise.all([request('/api/tasks'),request('/api/annotators')]);
     if (source!==stream || revision!==generation) return;
     state={tasks:tasks.map(row=>fromApi(row,'tasks')),people:people.map(row=>fromApi(row,'people'))};
+    appliedRevision=revision;
     if(el('#editor').open && editing){
       const latest=state[editing.kind].find(row=>row.id===editing.original.id);
-      if(latest && latest.version!==editing.original.version)
+      if(!latest && !editing.isNew)
+        el('#form-error').textContent='其他管理員已移除此筆資料。';
+      else if(latest && latest.version!==editing.original.version)
         el('#form-error').textContent='其他管理員已更新此筆資料。請保留所需輸入後關閉，重新開啟最新版本。';
     }
     connected=true;
@@ -51,6 +55,7 @@ window.RVL = (() => {
     if(!dragged)render();
   }
   function clearSession(){
+    sessionEpoch++;
     generation++;
     stream?.close();stream=null;connected=false;retries.clear();
     if(el('#editor').open)el('#editor').close();
@@ -89,13 +94,25 @@ window.RVL = (() => {
     stream?.close();
     connected=false;
     const source=stream=new EventSource('/api/events');
+    let running=false, queued=false, retryTimer;
     const refresh=async()=>{
-      try{await snapshot(source);}
+      if(source!==stream)return;
+      if(running){queued=true;return;}
+      clearTimeout(retryTimer);
+      running=true;
+      try{
+        do {
+          queued=false;
+          await snapshot(source);
+        } while(queued && source===stream && source.readyState===EventSource.OPEN);
+      }
       catch(error){
         if(source!==stream)return;
         connected=false;status('同步中斷 · 重試中');
         if(error.status===401)await loginScreen();
-        else setTimeout(()=>{if(source===stream)refresh();},3000);
+        else retryTimer=setTimeout(refresh,3000);
+      }finally{
+        running=false;
       }
     };
     source.addEventListener('ready',refresh);
@@ -103,6 +120,7 @@ window.RVL = (() => {
     source.reconcile=refresh;
     source.onerror=async()=>{
       if(source!==stream)return;
+      clearTimeout(retryTimer);
       generation++;connected=false;status('連線中斷 · 重新連線中');
       try{await request('/api/session');}catch(error){if(source===stream&&error.status===401)await loginScreen();}
       if(source===stream&&source.readyState===EventSource.CLOSED)setTimeout(()=>{if(source===stream)connect();},3000);
@@ -141,20 +159,27 @@ window.RVL = (() => {
     }
     if(original && Object.keys(body).length===1)return '';
     const signature=JSON.stringify([record.id,path,body]);
-    const key=retries.get(signature) || crypto.randomUUID();
+    const key=retries.get(signature) || uniqueId();
+    const epoch=sessionEpoch;
+    const revisionBeforeWrite=appliedRevision;
     retries.set(signature,key);saving=true;
     try{
       const row=await request(path,{method,headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
+      if(epoch!==sessionEpoch)return '登入狀態已變更，請重新確認資料。';
+      generation++;
       retries.delete(signature);
       const item=fromApi(row,kind);
       item.updatedBy=el('#identity').textContent || item.updatedBy;
       const index=state[kind].findIndex(value=>value.id===item.id);
-      if(index===-1)state[kind].push(item);
-      else if(BigInt(state[kind][index].version)<=BigInt(item.version))state[kind][index]=item;
-      render();return '';
+      if(index===-1 && appliedRevision===revisionBeforeWrite)state[kind].push(item);
+      else if(index!==-1 && BigInt(state[kind][index].version)<=BigInt(item.version))state[kind][index]=item;
+      if(!dragged)render();
+      stream?.reconcile();
+      return '';
     }catch(error){
+      if(epoch!==sessionEpoch)return '登入狀態已變更，請重新確認資料。';
       if(error.status===401)await loginScreen();
-      if(error.status===409 && stream)await snapshot(stream).catch(()=>{});
+      if(error.status===409)stream?.reconcile();
       return error.status===409?error.message+'，請確認最新資料。':error.message;
     }finally{saving=false;}
   }
@@ -162,6 +187,9 @@ window.RVL = (() => {
     setInterval(()=>{
       if(stream?.readyState===EventSource.OPEN && !document.hidden)stream.reconcile();
     },60000);
+    document.addEventListener('visibilitychange',()=>{
+      if(!document.hidden && stream?.readyState===EventSource.OPEN)stream.reconcile();
+    });
 
     el('#logout').onclick=async()=>{
       try{await request('/api/session',{method:'DELETE'});await loginScreen();}
@@ -171,14 +199,22 @@ window.RVL = (() => {
   }
   async function remove(kind,id,version){
     if(!connected)throw new Error('連線恢復後才能移除。');
+    if(saving)throw new Error('正在儲存，請稍候。');
     const resource=kind==='tasks'?'tasks':'annotators';
+    const epoch=sessionEpoch;
+    saving=true;
     try{
       await request('/api/'+resource+'/'+id,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({version})});
+      if(epoch!==sessionEpoch)throw new Error('登入狀態已變更，請重新確認資料。');
+      generation++;
       state[kind]=state[kind].filter(row=>row.id!==id);
+      stream?.reconcile();
     }catch(error){
-      if(error.status===401)await loginScreen();
-      if(error.status===409 && stream)await snapshot(stream).catch(()=>{});
+      if(epoch===sessionEpoch && error.status===401)await loginScreen();
+      if(epoch===sessionEpoch && error.status===409)stream?.reconcile();
       throw error;
+    }finally{
+      saving=false;
     }
   }
   return {start,save,remove};
