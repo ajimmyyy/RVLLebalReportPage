@@ -1,0 +1,77 @@
+name: rvl-label
+
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rvl_label
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    secrets:
+      - postgres-password
+      - app-db-password
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/init-db.sh:/docker-entrypoint-initdb.d/010-rvl-app.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "rvl_label"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    image: postgres:17-bookworm
+    restart: "no"
+    entrypoint: ["/bin/sh", "/docker/migrate.sh"]
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: rvl_label
+      PGUSER: rvl_app
+      PGPASSWORD_FILE: /run/secrets/app-db-password
+    secrets:
+      - app-db-password
+    volumes:
+      - ./docker/migrate.sh:/docker/migrate.sh:ro
+      - ./db:/migrations:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: rvl_label
+      PGUSER: rvl_app
+      PGPASSWORD_FILE: /run/secrets/app-db-password
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:?Set ADMIN_EMAILS}
+      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
+    secrets:
+      - app-db-password
+    ports:
+      - "127.0.0.1:${RVL_APP_PORT:-3000}:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+secrets:
+  postgres-password:
+    file: "${RVL_PRIVATE_DIR:?Set RVL_PRIVATE_DIR}/postgres-password"
+  app-db-password:
+    file: "${RVL_PRIVATE_DIR:?Set RVL_PRIVATE_DIR}/app-db-password"
+
+volumes:
+  db-data:

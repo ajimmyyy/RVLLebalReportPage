@@ -12,6 +12,10 @@
 - [需求規格書](docs/需求規格書.md)：功能、資料欄位、操作流程、同步要求與驗收條件。
 - [開發計畫書](docs/開發計畫書.md)：建議架構、開發階段、測試、部署與風險。
 
+## Docker 部署
+
+依 [Docker 部署指南](docs/docker部署指南.md) 準備 `.env` 和資料庫密碼檔後，在專案根目錄執行 `docker compose up -d --build --wait`。Compose 會初始化資料庫、套用尚未執行的遷移，再啟動網站。
+
 ## 正式前端
 
 使用 React、TypeScript 與 Vite。執行 `npm ci` 安裝相依套件，再執行 `npm start` 建置並啟動服務。部署設定請見 [API 文件](api/README.md)。

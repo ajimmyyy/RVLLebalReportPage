@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!api/
+!api/*.js
+!web/
+!web/*.html
+!web/*.ts
+!web/*.tsx
+!web/*.css
+!web/tsconfig.json

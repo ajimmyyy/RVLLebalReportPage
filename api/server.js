@@ -23,6 +23,10 @@ const database = {...config.database};
 for (const [field, variable] of Object.entries({host:'PGHOST',port:'PGPORT',database:'PGDATABASE',user:'PGUSER',password:'PGPASSWORD'})) {
   if (process.env[variable]) database[field] = process.env[variable];
 }
+if(process.env.PGPASSWORD_FILE){
+  database.password=(await readFile(process.env.PGPASSWORD_FILE,'utf8')).replace(/[\r\n]+$/,'');
+  if(!database.password)throw new Error('PGPASSWORD_FILE 未提供資料庫密碼。');
+}
 const pool=new pg.Pool(database);
 const app=createApp({pool,adminEmails,clientId:audience,secureCookie:process.env.COOKIE_SECURE!=='false',verify:googleVerifier(audience)});
 await pool.query('SELECT version FROM schema_migrations WHERE version=7').then(r=>{if(!r.rowCount)throw new Error('請套用遷移 007');});
