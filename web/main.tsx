@@ -3,8 +3,9 @@ import {createRoot} from 'react-dom/client';
 import {Board} from './Board';
 import {DataList,PeopleList} from './Lists';
 import {Editor,Options,statusOptions} from './Editor';
+import {PersonSelect} from './PersonSelect';
 import {googleButton,message,useWorkspace} from './data';
-import {format,overdue,personName,productivity,rateLabel,today} from './model';
+import {assignmentCounts,format,overdue,personName,productivity,rateLabel,today} from './model';
 import type {EditorState,Kind,Status,Task} from './model';
 import './styles.css';
 import './dark.css';
@@ -47,6 +48,7 @@ function App(){
     return ()=>{window.removeEventListener('hashchange',navigate);window.clearInterval(timer);};
   },[]);
   const rates=useMemo(()=>productivity(data.tasks),[data.tasks]);
+  const counts=useMemo(()=>assignmentCounts(data.tasks),[data.tasks]);
   const query=search.trim().toLowerCase();
   const tasks=data.tasks.filter(task=>(!assignee||task.annotator_id===assignee)&&(!stage||task.status===stage)
     &&[task.batch,task.rank,personName(data.people,task.annotator_id)].some(value=>value.toLowerCase().includes(query)));
@@ -85,16 +87,17 @@ function App(){
         <section className="stats" aria-label="工作統計">{stats.map(([label,count,note])=><article className="stat" key={label}><span className="stat-label">{label}</span><div className="stat-value">{count}<small>份</small></div>{note&&<div className="stat-note">{note}</div>}</article>)}</section>
         <section className="work-area"><div className="toolbar"><div className="filters"><label className="search"><span aria-hidden="true">⌕</span>
           <input id="search" type="search" aria-label="搜尋" placeholder={page==='people'?'搜尋姓名、學號、電子郵件…':'搜尋批次、標註人員…'} value={search} onChange={e=>setSearch(e.target.value)}/></label>
-          {page!=='people'&&<select id="person-filter" aria-label="篩選標註人員" value={assignee} onChange={e=>setAssignee(e.target.value)}><Options items={ [['','所有標註人員'],...data.people.filter(p=>!p.is_administrator).map((p):[string,string]=>[p.id,p.name])] }/></select>}
+          {page!=='people'&&<PersonSelect id="person-filter" aria-label="篩選標註人員" filter people={data.people} counts={counts}
+            value={assignee} onChange={e=>setAssignee(e.target.value)}/>}
           {page==='data'&&<select id="status-filter" aria-label="篩選工作狀態" value={stage} onChange={e=>setStage(e.target.value)}><Options items={ [['','所有工作狀態'],...statusOptions] }/></select>}
         </div></div>
-          {page==='board'&&<Board data={data} tasks={tasks} overall={rates.overall} members={rates.members} edit={setEditor} change={change}/>}
+          {page==='board'&&<Board data={data} tasks={tasks} counts={counts} overall={rates.overall} members={rates.members} edit={setEditor} change={change}/>}
           {page==='data'&&<DataList data={data} tasks={tasks} edit={setEditor} remove={remove} saving={saving}/>}
           {page==='people'&&<PeopleList data={data} query={query} members={rates.members} edit={setEditor} remove={remove} saving={saving}/>}
         </section>
       </div>}
     </main>
-    {admin&&editor&&<Editor editor={editor} data={data} saving={saving} onClose={()=>setEditor(null)} save={async(...args)=>{await write(...args);notify('已儲存變更');}}/>}
+    {admin&&editor&&<Editor editor={editor} data={data} counts={counts} saving={saving} onClose={()=>setEditor(null)} save={async(...args)=>{await write(...args);notify('已儲存變更');}}/>}
     <div id="toast" className={'toast'+(notice?' show':'')} role="status" aria-live="polite">{notice}</div>
   </>;
 }

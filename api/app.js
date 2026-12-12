@@ -78,8 +78,17 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
   });
   for(const table of ['tasks','annotators']){
     const base='/api/'+table;
+    const returnedFromReview=table==='tasks'?`
+      , CASE WHEN r.status = 'active' THEN COALESCE((
+        SELECT h.old_value->>'status' = 'review'
+        FROM change_history h
+        WHERE h.entity = 'tasks' AND h.record_id = r.id
+          AND h.new_value->>'status' = 'active'
+          AND h.old_value->>'status' IS DISTINCT FROM 'active'
+        ORDER BY h.id DESC LIMIT 1
+      ), false) ELSE false END AS returned_from_review`:'';
     app.get(base,async()=> (await pool.query(
-      'SELECT r.*, a.display_name AS updated_by_name FROM '+table+
+      'SELECT r.*, a.display_name AS updated_by_name'+returnedFromReview+' FROM '+table+
       ' r JOIN administrators a ON a.id=r.updated_by ORDER BY r.id'
     )).rows.map(row=>table==='annotators'
       ? {...row,is_administrator:adminEmails.has(row.email.trim().toLowerCase())}

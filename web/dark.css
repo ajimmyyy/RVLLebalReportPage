@@ -113,11 +113,36 @@ tr[data-task-row],tr[data-person-row]{cursor:pointer}
 .task-card h3{margin:0;font-size:13px;line-height:1.3;color:#efeff1;overflow-wrap:anywhere}
 .card-menu{min-width:24px;min-height:22px;flex:none}
 .card-meta{display:flex;align-items:center;gap:7px;margin-bottom:5px}
+.card-returned{padding:2px 5px;border-radius:4px;font-size:10px;font-weight:600}
+.card-returned,.person-count.returned{color:#ffe0a9;background:#533b24}
 .card-top .rank{margin-left:auto;white-space:nowrap;background:#3b3d43;color:#dbdce0}
 .card-person .avatar{width:22px;height:22px}
 .task-card .inline-label{margin:3px 0;font-size:10px}
 .task-card .card-select{padding:3px 5px;background:#202226;border-color:#50535a}
 .task-card .card-bottom,.task-card .done-line{margin-top:4px}
+@supports (appearance:base-select) and selector(::picker(select)){
+  .person-select,.person-select::picker(select){appearance:base-select}
+  .person-select::picker(select){
+    background:#222326;
+    color:#eee;
+    border:1px solid #50535a;
+    border-radius:6px;
+    padding:4px;
+  }
+  .person-select option{gap:8px;padding:5px 8px}
+  .person-select option:hover,.person-select option:focus-visible{background:#393b42}
+  .person-select selectedcontent .person-counts{display:none}
+  .person-counts{display:inline-flex;gap:4px;margin-inline-start:auto;white-space:nowrap}
+  .person-count{
+    min-inline-size:3.5em;
+    padding:2px 5px;
+    border-radius:4px;
+    text-align:center;
+    font-variant-numeric:tabular-nums;
+  }
+  .person-count.active{color:#c3e0ff;background:#233d58}
+  .person-count.done{color:#baf2d0;background:#244738}
+}
 @media(max-width:760px){
   .content{padding-inline:12px}
   .board{grid-template-columns:repeat(4,minmax(180px,1fr))}

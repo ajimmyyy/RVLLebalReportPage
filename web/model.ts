@@ -8,6 +8,7 @@ export type Task = Versioned & {
   batch:string; rank:string; quantity:number; status:Status; annotator_id:string|null;
   started_at:string|null; deadline:string|null; completed_at:string|null;
   total_hours:string|null; check_status:string; check_result:string|null;
+  returned_from_review:boolean;
 };
 export type Person = Versioned & {name:string;student_number:string;email:string;enabled:boolean;is_administrator?:boolean};
 export type Admin = {id:string;display_name:string;email:string};
@@ -22,6 +23,20 @@ export const overdue = (task:Task) => task.status==='active' && !!task.deadline 
 export const rate = (task:Task) => task.status==='done' && Number(task.total_hours)>0 ? task.quantity/Number(task.total_hours) : null;
 export const rateLabel = (value?:number|null) => value==null?'—':format(value)+' obj/hr';
 export const personName = (people:Person[],id:string|null) => people.find(person=>person.id===id)?.name ?? '尚未指派';
+
+export type AssignmentCounts = {active:number;returned:number;done:number};
+
+export function assignmentCounts(tasks:Task[]) {
+  const countsByPerson=new Map<string,AssignmentCounts>();
+  for(const task of tasks){
+    if(!task.annotator_id||(task.status!=='active'&&task.status!=='done'))continue;
+    const counts=countsByPerson.get(task.annotator_id)??{active:0,returned:0,done:0};
+    const category=task.status==='done'?'done':task.returned_from_review?'returned':'active';
+    counts[category]++;
+    countsByPerson.set(task.annotator_id,counts);
+  }
+  return countsByPerson;
+}
 
 export function productivity(tasks:Task[]) {
   const totals = new Map<string,{objects:number;hours:number}>();

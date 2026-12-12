@@ -1,18 +1,15 @@
 import {useEffect,useRef,useState} from 'react';
 import type {FormEvent,InputHTMLAttributes,ReactNode} from 'react';
 import {checks,dateTime,moves,personName,results,statuses,today} from './model';
-import type {EditorState, Person, Snapshot, Status} from './model';
+import type {AssignmentCounts,EditorState,Snapshot,Status} from './model';
 import {message} from './data';
+import {PersonSelect} from './PersonSelect';
 
 type Option=[string,string];
 export const statusOptions=Object.entries(statuses) as Option[];
 const choices=(values:string[]):Option[]=>values.map(value=>[value,value]);
 export function Options({items}:{items:Option[]}){
   return <>{items.map(([value,label])=><option key={value} value={value}>{label}</option>)}</>;
-}
-export function personOptions(people:Person[], current?:string|null):Option[]{
-  return [['','選擇標註人員'],...people.filter(p=>(p.enabled&&!p.is_administrator)||p.id===current)
-    .map((p):Option=>[p.id,p.name+(p.is_administrator?'（原指派）':p.enabled?'':'（停用）')])];
 }
 function Field({label,...props}:InputHTMLAttributes<HTMLInputElement>&{label:string}){
   return <label className="field">{label}<input {...props} onClick={event=>{
@@ -22,14 +19,9 @@ function Field({label,...props}:InputHTMLAttributes<HTMLInputElement>&{label:str
 function Select({label,name,items,value,onChange,disabled,required}:{label:string;name:string;items:Option[];value:string;onChange?:(value:string)=>void;disabled?:boolean;required?:boolean}){
   return <label className="field">{label}<select name={name} {...(onChange?{value,onChange:event=>onChange(event.target.value)}:{defaultValue:value})} disabled={disabled} required={required}><Options items={items}/></select></label>;
 }
-const localTime=(value?:string|null)=>{
-  if(!value)return '';
-  const d=new Date(value);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());
-  return d.toISOString().slice(0,16);
-};
 export type Save = (kind:EditorState['kind'],method:string,id:string|null,values:Record<string,unknown>,target?:Status,draftKey?:string)=>Promise<void>;
 
-export function Editor({editor,data,onClose,save,saving}:{editor:EditorState; data:Snapshot;onClose:()=>void;save:Save;saving:boolean}){
+export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorState;data:Snapshot;counts:Map<string,AssignmentCounts>;onClose:()=>void;save:Save;saving:boolean}){
   const dialog=useRef<HTMLDialogElement>(null);
   const draft=useRef(globalThis.crypto?.randomUUID?.()??String(Math.random()));
   const [error,setError]=useState('');
@@ -61,13 +53,12 @@ export function Editor({editor,data,onClose,save,saving}:{editor:EditorState; da
         if(!moves[task.status].includes(next)){setError('請依工作欄位的順序移動。');return;}
         target=next;values.status=next;
       }
-      for(const key of ['batch','rank','annotator_id','deadline','completed_at','check_status','check_result','reason']){
+      for(const key of ['batch','rank','annotator_id','deadline','started_at','completed_at','check_status','check_result','reason']){
         if(key in fields)values[key]=fields[key].trim()||null;
       }
       if(values.reason===null)delete values.reason;
       if('quantity' in fields)values.quantity=Number(fields.quantity);
       if('total_hours' in fields)values.total_hours=fields.total_hours===''?null:Number(fields.total_hours);
-      if('started_at' in fields && fields.started_at!==localTime(task?.started_at))values.started_at=fields.started_at?new Date(fields.started_at).toISOString():null;
       if(check!==checks[1] && 'check_status' in values)values.check_result=null;
       if(completing){delete values.check_status;delete values.check_result;values.completed_at=completed||today();}
       if(next==='active'&&!(values.deadline??task?.deadline)){setError('指派時請填寫 Deadline。');return;}
@@ -96,7 +87,10 @@ export function Editor({editor,data,onClose,save,saving}:{editor:EditorState; da
     const quantity=<Field label="資料數量（obj） *" name="quantity" type="number" min={0} step={1} defaultValue={task?.quantity??0} required/>;
     const basic=<><Field label="資料批次 *" name="batch" defaultValue={task?.batch} required maxLength={100}/>
       <Field label="Rank *（三位數）" name="rank" defaultValue={task?.rank??'001'} inputMode="numeric" pattern="[0-9]{3}" maxLength={3} required/>{quantity}</>;
-    const assignment=<Select label="指派標註人員" name="annotator_id" value={editor.person??task?.annotator_id??''} items={personOptions(data.people,task?.annotator_id)}/>;
+    const assignment=<label className="field">指派標註人員
+      <PersonSelect name="annotator_id" defaultValue={editor.person??task?.annotator_id??''}
+        people={data.people} counts={counts} current={task?.annotator_id}/>
+    </label>;
     const deadline=<Field label="Deadline" name="deadline" type="date" defaultValue={task?.deadline??''} required={stage==='active'}/>;
     const review=<><Select label="檢查狀態" name="check_status" value={completing?'ITRI檢查':check} onChange={setCheck} items={choices(checks)} disabled={completing}/>
       {!completing&&check===checks[1]&&<Select label="檢查結果（必填）" name="check_result" value={task?.check_result??''} items={ [['','請選擇'],...choices(results)] } required/>}</>;
@@ -108,7 +102,7 @@ export function Editor({editor,data,onClose,save,saving}:{editor:EditorState; da
       <Select label="工作狀態" name="status" value={stage} items={statusOptions} onChange={value=>{
         setStage(value as Status);if(value==='done'&&!completed)setCompleted(today());
       }}/>{assignment}{deadline}
-      <Field label="開始標註時間" name="started_at" type="datetime-local" defaultValue={localTime(task?.started_at)}/>
+      <Field label="開始標註日期" name="started_at" type="date" defaultValue={task?.started_at??''}/>
       <h3 className="form-section">檢查</h3>{review}<h3 className="form-section">完成紀錄</h3>{completion}
       {task&&<div className="field full audit-details">紀錄資訊<small>創建時間：{dateTime(task.created_at)}<br/>最後修改人員：{task.updated_by_name??'—'}<br/>最後修改時間：{dateTime(task.updated_at)}</small></div>}{reason}
     </>:!task?<>{basic}{assignment}{deadline}</>:<>

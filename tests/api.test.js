@@ -17,6 +17,20 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
   }});
   t.after(async()=>{await app.close();await pool.end();await owner.query('DROP SCHEMA '+schema+' CASCADE');await owner.end();});
   for(const file of ['001_initial.sql','002_api_requests.sql','003_deadline_date.sql','004_review_states.sql','005_completion_date.sql','006_completion_itri.sql'])await pool.query(await readFile(new URL('../db/'+file,import.meta.url),'utf8'));
+  const {rows:[legacy]}=await pool.query(`
+    WITH actor AS (
+      INSERT INTO administrators(google_sub,display_name,email)
+      VALUES ('legacy','Legacy','legacy@example.test') RETURNING id
+    ), context AS (
+      SELECT set_config('rvl.actor_id',id::text,true) FROM actor
+    )
+    INSERT INTO tasks(batch,rank,quantity,started_at)
+    SELECT 'legacy','001',1,'2026-12-11T17:30:00Z'::timestamptz FROM context RETURNING id
+  `);
+  await pool.query(await readFile(new URL('../db/007_start_date.sql',import.meta.url),'utf8'));
+  const {rows:[migrated]}=await pool.query('SELECT started_at FROM tasks WHERE id=$1',[legacy.id]);
+  assert.equal(migrated.started_at,'2026-12-12');
+  await pool.query('DELETE FROM tasks WHERE id=$1',[legacy.id]);
   const url=await app.listen({port:0,host:'127.0.0.1'});
   const call=(method,path,body,cookie,key)=>fetch(url+'/api/'+path,{method,headers:{...(body?{'Content-Type':'application/json'}:{}),...(cookie?{cookie}:{}),...(key?{'Idempotency-Key':key}:{})},body:body?JSON.stringify(body):undefined});
   async function expect(code,...args){
@@ -72,6 +86,10 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
     assert.equal((await expect(200,'GET',path+'/history',null,c)).length,1);
     const assigned=await expect(200,'PATCH',path,{version:1,annotator_id:p.id,deadline:'2099-01-01'},b);
     assert.equal(assigned.status,'active');assert.equal(assigned.created_at,task.created_at);
+    assert.equal(assigned.started_at,new Date(assigned.updated_at).toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}));
+    await expect(422,'PATCH',path,{version:2,started_at:'2026-12-11T17:30:00Z'},a);
+    await expect(422,'PATCH',path,{version:2,started_at:'2099-01-02'},a);
+    assert.equal((await expect(200,'GET','tasks',null,a))[0].returned_from_review,false);
     await expect(409,'PATCH',path,{version:1,quantity:5},a);
     await expect(422,'POST',move,{version:2,status:'done'},b);
     await expect(200,'POST',move,{version:2,status:'review'},b);
@@ -87,7 +105,9 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
     await expect(200,'POST',move,{version:4,status:'review'},c);
     const reopened=await expect(200,'POST',move,{version:5,status:'active'},b);
     assert.equal(reopened.completed_at,null);
-    await expect(200,'PATCH',path,{version:reopened.version,deadline:'2099-02-01'},a);
+    const revised=await expect(200,'PATCH',path,{version:reopened.version,deadline:'2099-02-01',started_at:'2020-12-01'},a);
+    assert.equal(revised.started_at,'2020-12-01');
+    assert.equal((await expect(200,'GET','tasks',null,a))[0].returned_from_review,true);
     const withdrawn=await expect(200,'POST',move,{version:7,status:'backlog',reason:'重新指派'},a);
     assert.equal(withdrawn.annotator_id,null);
     assert.equal(withdrawn.deadline,null);
@@ -98,7 +118,9 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
     const extra={...data,rank:'002',annotator_id:replacement.id,deadline:'2099-02-01'};
     const retries=await Promise.all([1,2].map(()=>expect(201,'POST','tasks',extra,a,'retry-create')));
     assert.equal(retries[0].id,retries[1].id);
-    assert.equal((await expect(200,'GET','tasks',null,c)).length,2);
+    const reassigned=await expect(200,'GET','tasks',null,c);
+    assert.equal(reassigned.length,2);
+    assert.ok(reassigned.every(row=>row.status==='active'&&row.returned_from_review===false));
     await expect(404,'GET','tasks/99999',null,c);
     await expect(409,'DELETE','annotators/'+replacement.id,{version:replacement.version},a);
     await expect(409,'DELETE',path,{version:1},b);

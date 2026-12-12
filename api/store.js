@@ -11,9 +11,11 @@ export function fail(statusCode, message, details = {}) {
 const taskFields = new Set('batch rank quantity annotator_id deadline started_at completed_at check_status check_result total_hours'.split(' '));
 const personFields = new Set(['name','student_number','email','enabled']);
 const moves = { backlog:['active'], active:['review','backlog'], review:['done','active'], done:['review'] };
+const todayInTaipei = () => new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
 
 function validate(fields, task) {
   if (fields.deadline != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.deadline)) fail(422,'Deadline 請填 YYYY-MM-DD 日期');
+  if (fields.started_at != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.started_at)) fail(422,'開始標註日期請填 YYYY-MM-DD');
   if (fields.completed_at != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.completed_at)) fail(422,'完成日期請填 YYYY-MM-DD');
   for (const [key, value] of Object.entries(fields)) {
     if (['quantity','total_hours'].includes(key)) {
@@ -67,11 +69,11 @@ export async function mutate(pool, table, id, transition, body, actor, key, admi
       } else if(from==='backlog' && fields.annotator_id) to='active';
       if(to!==from) fields.status=to;
       if(fields.check_status && fields.check_status!=='完成檢查')fields.check_result=null;
-      if(to==='active' && !(fields.started_at??previous?.started_at)) fields.started_at=new Date();
+      if(to==='active' && !(fields.started_at??previous?.started_at)) fields.started_at=todayInTaipei();
       if(to==='backlog' && from==='active') Object.assign(fields,{annotator_id:null,deadline:null});
       if(to==='review' && from==='active') Object.assign(fields,{check_status:'未檢查',check_result:null});
       if(to==='done' && from!=='done'){
-        fields.completed_at??=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+        fields.completed_at??=todayInTaipei();
         Object.assign(fields,{check_status:'ITRI檢查',check_result:null});
       }
       if(from==='done' && to!=='done') fields.completed_at=null;

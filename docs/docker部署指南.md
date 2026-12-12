@@ -214,14 +214,14 @@ docker compose exec -T db pg_dump -U postgres -d rvl_label -Fc > "$backup.partia
   mv "$backup.partial" "$backup"
 ```
 
-升級前先備份、確認目前 `schema_migrations` 版本並停止 app。只依序執行尚未套用的 SQL 檔，核對版本後重新建置 app。以下為 5 升至 6 的例子。
+升級前先備份、確認目前 `schema_migrations` 版本並停止 app。只依序執行尚未套用的 SQL 檔，核對版本後重新建置 app。以下為 6 升至 7 的例子。遷移 007 依台北時區將既有開始標註時間轉成日期。
 
 ```sh
 docker compose stop app
 docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d rvl_label \
   -c 'SELECT version FROM schema_migrations ORDER BY version'
 docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d rvl_label \
-  -c 'SET ROLE rvl_app' -f /migrations/006_completion_itri.sql
+  -c 'SET ROLE rvl_app' -f /migrations/007_start_date.sql
 docker compose up -d --build app
 ```
 

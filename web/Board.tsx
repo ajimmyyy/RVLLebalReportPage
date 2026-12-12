@@ -1,10 +1,11 @@
 import {useState} from 'react';
-import {Options,personOptions} from './Editor';
+import {Options} from './Editor';
+import {PersonSelect} from './PersonSelect';
 import {boardColumn,checks,format,moves,overdue,personName,rate,rateLabel,statuses,results} from './model';
-import type {EditorState,Snapshot,Status,Task} from './model';
+import type {AssignmentCounts,EditorState,Snapshot,Status,Task} from './model';
 type Edit = (editor:EditorState)=>void;
 
-export function Board({data,tasks,overall,members,edit,change}:{data:Snapshot;tasks:Task[];overall:number|null;members:Map<string,number>;edit:Edit;change:(task:Task,values:Record<string,unknown>,target?:Status)=>Promise<void>}){
+export function Board({data,tasks,counts,overall,members,edit,change}:{data:Snapshot;tasks:Task[];counts:Map<string,AssignmentCounts>;overall:number|null;members:Map<string,number>;edit:Edit;change:(task:Task,values:Record<string,unknown>,target?:Status)=>Promise<void>}){
   const [dragged,setDragged]=useState<Task|null>(null);
   const [hover,setHover]=useState<Status|null>(null);
   function move(task:Task,target:Status){
@@ -34,10 +35,13 @@ export function Board({data,tasks,overall,members,edit,change}:{data:Snapshot;ta
             event.dataTransfer.setData('text/plain',task.id);event.dataTransfer.effectAllowed='move';setDragged(task);}}
           onDragEnd={()=>{setDragged(null);setHover(null);}}>
           <div className="card-top"><h3>{task.batch}</h3><span className="rank">Rank {task.rank}</span><button type="button" className="card-menu" aria-label={'編輯 '+task.batch} onClick={open}>···</button></div>
-          <div className="card-meta"><span className="card-quantity">{format(task.quantity)} obj</span></div>
-          {status==='backlog'?<label className="inline-label">指派標註人員<select className="card-select" value="" onChange={event=>{
+          <div className="card-meta">
+            <span className="card-quantity">{format(task.quantity)} obj</span>
+            {status==='active'&&task.returned_from_review&&<span className="card-returned">退回</span>}
+          </div>
+          {status==='backlog'?<label className="inline-label">指派標註人員<PersonSelect people={data.people} counts={counts} className="card-select" value="" onChange={event=>{
             if(event.target.value)edit({kind:'tasks',row:task,target:'active',person:event.target.value});
-          }}><Options items={personOptions(data.people)}/></select></label>:<div className="card-person"><span className="avatar">{name.slice(-2)}</span>{name}</div>}
+          }}/></label>:<div className="card-person"><span className="avatar">{name.slice(-2)}</span>{name}</div>}
           {status==='active'&&<div className="card-bottom"><span>標註截止日期</span><button className={'date-chip'+(overdue(task)?' overdue':'')} onClick={open}>{overdue(task)&&'逾期 · '}{task.deadline??'未設定'} ↗</button></div>}
           {status==='review'&&<div className="review-controls"><label><span className="inline-label">檢查狀態</span>
             <select className="card-select" value={task.check_status} onChange={event=>{

@@ -36,12 +36,12 @@ export function DataList({data,tasks,edit,remove,saving}:{data:Snapshot;tasks:Ta
       <label>排序 <select id="data-sort" value={sort} onChange={e=>{setSort(e.target.value);setPage(1);}}><option value="updated">最近修改</option><option value="batch">批次與 Rank</option><option value="deadline">截止日期由近至遠</option></select></label></div>
     <div className="data-scroll"><table><thead><tr><th><input type="checkbox" aria-label="勾選本頁資料" checked={!!visible.length&&checked===visible.length}
       ref={node=>{if(node)node.indeterminate=checked>0&&checked<visible.length;}} onChange={e=>toggle(visible.map(t=>t.id),e.target.checked)}/></th>
-      <th>資料批次</th><th>狀態 / 指派人員</th><th>開始 / 截止時間</th><th>總用時間</th><th>效率</th><th>最後修改</th><th className="remove-cell">操作</th></tr></thead>
+      <th>資料批次</th><th>狀態 / 指派人員</th><th>開始 / 截止日期</th><th>總用時間</th><th>效率</th><th>最後修改</th><th className="remove-cell">操作</th></tr></thead>
       <tbody>{visible.map(t=><tr key={t.id} data-task-row={t.id} onClick={()=>edit({kind:'tasks',row:t,full:true})}>
         <td onClick={e=>e.stopPropagation()}><input aria-label={'選取 '+t.batch+' Rank '+t.rank} type="checkbox" checked={selected.has(t.id)} onChange={e=>toggle([t.id],e.target.checked)}/></td>
         <td><button className="batch-link">{t.batch}</button><small>Rank {t.rank} · {format(t.quantity)} obj</small></td>
         <td><span className={'badge '+t.status}>{statuses[t.status]}</span><small>{personName(data.people,t.annotator_id)}</small></td>
-        <td>{dateTime(t.started_at)}<small className={overdue(t)?'deadline-warning':undefined}>{overdue(t)&&'逾期 · '}截止 {t.deadline??'未設定'}</small></td>
+        <td>{t.started_at??'—'}<small className={overdue(t)?'deadline-warning':undefined}>{overdue(t)&&'逾期 · '}截止 {t.deadline??'未設定'}</small></td>
         <td>{t.total_hours==null?'—':format(Number(t.total_hours))+' hr'}</td><td>{rateLabel(rate(t))}</td>
         <td>{t.updated_by_name??'未記錄'}<small>{dateTime(t.updated_at)}</small></td>
         <td className="remove-cell" onClick={e=>e.stopPropagation()}><Removal kind="tasks" row={t} remove={remove} saving={saving}/></td>
