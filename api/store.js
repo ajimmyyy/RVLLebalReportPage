@@ -29,7 +29,7 @@ function validate(fields, task) {
   if (!task && 'email' in fields && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email)) fail(422,'郵件格式錯誤');
 }
 
-export async function mutate(pool, table, id, transition, body, actor, key) {
+export async function mutate(pool, table, id, transition, body, actor, key, adminEmails = new Set()) {
   const task = table === 'tasks';
   const allowed = task ? taskFields : personFields;
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400,'請提供 JSON 物件');
@@ -70,11 +70,15 @@ export async function mutate(pool, table, id, transition, body, actor, key) {
       if(to==='active' && !(fields.started_at??previous?.started_at)) fields.started_at=new Date();
       if(to==='backlog' && from==='active') Object.assign(fields,{annotator_id:null,deadline:null});
       if(to==='review' && from==='active') Object.assign(fields,{check_status:'未檢查',check_result:null});
-      if(to==='done' && from!=='done') fields.completed_at??=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+      if(to==='done' && from!=='done'){
+        fields.completed_at??=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+        Object.assign(fields,{check_status:'ITRI檢查',check_result:null});
+      }
       if(from==='done' && to!=='done') fields.completed_at=null;
       if(fields.annotator_id && String(fields.annotator_id)!==previous?.annotator_id){
-        const result=await client.query('SELECT enabled FROM annotators WHERE id=$1 FOR SHARE',[fields.annotator_id]);
+        const result=await client.query('SELECT enabled,email FROM annotators WHERE id=$1 FOR SHARE',[fields.annotator_id]);
         if(!result.rows[0]?.enabled) fail(422,'請選擇啟用中的人員');
+        if(adminEmails.has(result.rows[0].email.trim().toLowerCase())) fail(422,'管理員登入帳號不能接受標註指派');
       }
     }
     const names=Object.keys(fields), values=Object.values(fields);

@@ -51,43 +51,51 @@ let storageOK = true;
 function readState() { try { const raw=localStorage.getItem(KEY); if(raw){const value=JSON.parse(raw);if([1,2].includes(value.schema)&&Array.isArray(value.tasks)&&Array.isArray(value.people))return migrate(value);} }catch{storageOK=false;} return seed(); }
 const online = window.RVL;
 let state = online ? {people:[],tasks:[]} : readState();
-let page='board', query='', personFilter='', statusFilter='', dateField='createdAt', dateFrom='', dateTo='', editing=null, selected=new Set(), toastTimer;
+let page='board', query='', personFilter='', statusFilter='', editing=null, selected=new Set(), toastTimer;
 function persist(next) { try { localStorage.setItem(KEY,JSON.stringify(next));storageOK=true; }catch{storageOK=false;toast('無法寫入本機儲存；本次變更僅保留到頁面關閉。');} state=next;render(); }
 function toast(message){$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3500);}
 function fresh(){if(online)return state;if(!storageOK)return state;try{const raw=localStorage.getItem(KEY);return raw?migrate(JSON.parse(raw)):state;}catch{return state;}}
 function saveRecord(kind, record, version){const next=fresh();const list=next[kind];const index=list.findIndex(x=>x.id===record.id);if(index<0 && version){state=next;render();return '此筆資料已移除';}if(index>=0&&list[index].version!==version){state=next;render();return '這筆資料已在其他分頁更新，請關閉後重新開啟再修改。';}if(kind==='tasks'){record={...record,batch:record.batch.trim(),rank:String(record.rank)};if(!validRank(record.rank))return 'Rank 必須為三位數，例如 001、002。';if(list.some(t=>t.id!==record.id&&t.batch.trim()===record.batch&&t.rank===record.rank))return '資料批次＋rank 已存在，請使用不同組合。';}const stamped={...record,createdAt:index>=0?(list[index].createdAt??null):new Date().toISOString(),updatedAt:new Date().toISOString(),updatedBy:currentAdmin.name,updatedById:currentAdmin.id};if(index>=0)list[index]={...stamped,version:(version||0)+1};else list.push({...stamped,version:1});persist(next);return '';}
 function personName(id){return state.people.find(p=>p.id===id)?.name||'尚未指派';}
 function options(values,current,placeholder){return (placeholder!==undefined?`<option value="">${esc(placeholder)}</option>`:'')+values.map(v=>{const [value,label]=Array.isArray(v)?v:[v,v];return `<option value="${esc(value)}" ${value===current?'selected':''}>${esc(label)}</option>`;}).join('');}
-function peopleOptions(current){return options(state.people.filter(p=>p.enabled||p.id===current).map(p=>[p.id,p.name+(p.enabled?'':'（停用）')]),current,'選擇標註人員');}
+function peopleOptions(current){return options(state.people.filter(p=>(p.enabled&&!p.isAdministrator)||p.id===current).map(p=>[p.id,p.name+(p.isAdministrator?'（原指派）':p.enabled?'':'（停用）')]),current,'選擇標註人員');}
 function dateText(date){return date?new Date(date).toLocaleDateString('zh-TW',{month:'2-digit',day:'2-digit'}):'未設定';}
 function dateTimeText(date){return date?new Date(date).toLocaleString('zh-TW',{hour12:false}):'未記錄';}
-function isOverdue(t){return t.status==='active'&&!!t.deadline&&t.deadline<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});}
-function matchesDateRange(task){
-  if(page!=='board'||(!dateFrom&&!dateTo))return true;
-  if(dateFrom&&dateTo&&dateFrom>dateTo)return false;
-  if(dateField==='deadline'||dateField==='completed'){const day=task[dateField]?.slice(0,10);return !!day && (!dateFrom||day>=dateFrom) && (!dateTo||day<=dateTo);}
-  const timestamp=task[dateField]?new Date(task[dateField]).getTime():NaN;
-  if(!Number.isFinite(timestamp))return false;
-  const start=dateFrom?new Date(dateFrom+'T00:00:00').getTime():-Infinity;
-  const end=dateTo?new Date(dateTo+'T00:00:00'):null;
-  if(end)end.setDate(end.getDate()+1);
-  return timestamp>=start&&(!end||timestamp<end.getTime());
+const taipeiToday=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+function isOverdue(t){return t.status==='active'&&!!t.deadline&&t.deadline<taipeiToday();}
+let overallRate=null;
+let memberRates=new Map();
+function productivity(tasks){
+  let obj=0, hours=0;
+  const totals=new Map();
+  for(const task of tasks){
+    if(task.status!=='done'||!Number.isFinite(task.totalHours)||task.totalHours<=0)continue;
+    obj+=task.quantity; hours+=task.totalHours;
+    const member=totals.get(task.person)??{obj:0,hours:0};
+    member.obj+=task.quantity; member.hours+=task.totalHours;
+    totals.set(task.person,member);
+  }
+  return {
+    overall:hours>0?obj/hours:null,
+    members:new Map([...totals].map(([id,total])=>[id,total.obj/total.hours]))
+  };
 }
-function filteredTasks(){return state.tasks.filter(t=>(!query||[t.batch,String(t.rank),t.code,personName(t.person)].some(v=>v.toLowerCase().includes(query)))&&(!personFilter||t.person===personFilter)&&(!statusFilter||t.status===statusFilter)&&matchesDateRange(t));}
+const rateText=rate=>rate==null?'—':number(rate.toFixed(2))+' obj/hr';
+function filteredTasks(){return state.tasks.filter(t=>(!query||[t.batch,String(t.rank),t.code,personName(t.person)].some(v=>v.toLowerCase().includes(query)))&&(!personFilter||t.person===personFilter)&&(!statusFilter||t.status===statusFilter));}
 function render(){
-  const labels={board:['工作看板','讓每一份資料的進度一目了然，拖曳卡片即可更新工作狀態。'],data:['資料管理','集中管理資料批次、指派人員與標註進度。'],people:['標註人員','管理團隊成員，掌握每位標註人員的工作分配。']};
-  $('#page-title').textContent=labels[page][0];$('#breadcrumb').textContent=labels[page][0];$('#page-description').textContent=labels[page][1];$('#create').textContent=page==='people'?'＋ 新增人員':'＋ 新增資料';
+  const labels={board:'工作看板',data:'資料管理',people:'標註人員'};
+  $('#view').dataset.page=page;
+  $('#page-title').textContent=labels[page];$('#breadcrumb').textContent=labels[page];$('#create').textContent=page==='people'?'＋ 新增人員':'＋ 新增資料';
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.dataset.page===page));
   $('#nav-count').textContent=state.tasks.length;
-  const done=state.tasks.filter(t=>t.status==='done').length, active=state.tasks.filter(t=>t.status==='active').length, review=state.tasks.filter(t=>t.status==='review').length;
-  const stats=[['資料份數',state.tasks.length,'份','▤',`共 ${number(state.tasks.reduce((a,t)=>a+t.quantity,0))} obj`],['標註進行中',active,'份','↗',`${state.tasks.filter(isOverdue).length} 份已超過截止時間`],['等待檢查',review,'份','◎','確認品質，讓成果更進一步'],['標註完成',done,'份','✓',`<em>${state.tasks.length?Math.round(done/state.tasks.length*100):0}%</em> 整體完成率`]];
-  $('#stats').innerHTML=stats.map(s=>`<article class="stat"><div class="stat-label">${s[0]}</div><span class="stat-icon">${s[3]}</span><div class="stat-value">${s[1]}<small>${s[2]}</small></div><div class="stat-note">${s[4]}</div></article>`).join('');
-  $('#time-filters').hidden=page!=='board';$('#date-error').textContent=dateFrom&&dateTo&&dateFrom>dateTo?'開始日期不得晚於結束日期。':'';
+  ({overall:overallRate,members:memberRates}=productivity(state.tasks));
+  const done=state.tasks.filter(t=>t.status==='done').length, active=state.tasks.filter(t=>t.status==='active').length;
+  const stats=[['資料份數',state.tasks.length,'份','▤',`共 ${number(state.tasks.reduce((a,t)=>a+t.quantity,0))} obj`],['標註進行中',active,'份','↗',`${state.tasks.filter(isOverdue).length} 份已超過截止時間`],['未檢查',state.tasks.filter(t=>t.status==='review'&&t.check==='未檢查').length,'份','◎',''],['標註完成',done,'份','✓',`<em>整體效率 ${rateText(overallRate)}</em>`]];
+  $('#stats').innerHTML=stats.map(s=>`<article class="stat"><div class="stat-label">${s[0]}</div><div class="stat-value">${s[1]}<small>${s[2]}</small></div>${s[4]? `<div class="stat-note">${s[4]}</div>`:''}</article>`).join('');
   $('#person-filter').hidden=page==='people';$('#status-filter').hidden=page!=='data';
-  $('#person-filter').innerHTML=options(state.people.map(p=>[p.id,p.name]),personFilter,'所有標註人員');
+  $('#person-filter').innerHTML=options(state.people.filter(p=>!p.isAdministrator).map(p=>[p.id,p.name]),personFilter,'所有標註人員');
   $('#status-filter').innerHTML=options(Object.entries(statuses),statusFilter,'所有工作狀態');
   $('#search').placeholder=page==='people'?'搜尋姓名、學號、郵件…':'搜尋批次、標註人員…';
-  $('#view-title').innerHTML=page==='board'?'▦ &nbsp; 所有工作 <span>依工作狀態分組</span>':page==='data'?'▤ &nbsp; 所有資料':'♧ &nbsp; 團隊成員';
   if(page==='board')renderBoard();else if(page==='data')renderData();else renderPeople();
 }
 const allowed={backlog:['active'],active:['backlog','review'],review:['active','done'],done:['review']};
@@ -97,10 +105,23 @@ function card(t){
   if(t.status==='backlog')body=`<label class="inline-label" for="assign-${t.id}">指派標註人員</label><select id="assign-${t.id}" class="card-select" data-inline="person" data-id="${t.id}">${peopleOptions(t.person)}</select>`;
   if(t.status==='active')body=`${person}<div class="card-bottom"><span>標註截止日期</span><button class="date-chip ${isOverdue(t)?'overdue':''}" data-edit="${t.id}">${isOverdue(t)?'逾期 · ':''}${(t.deadline||'未設定')} ↗</button></div>`;
   if(t.status==='review')body=`${person}<div class="review-controls"><label><span class="inline-label">檢查狀態</span><select class="card-select" data-inline="check" data-id="${t.id}" aria-label="檢查狀態">${options(checks,t.check)}</select></label>${t.check==='完成檢查'?`<label><span class="inline-label">檢查結果</span><select class="card-select" data-inline="result" data-id="${t.id}" aria-label="檢查結果">${options(results,t.result,'待判定')}</select></label>`:''}</div>`;
-  if(t.status==='done')body=`${person}<div class="done-line"><span>完成日期</span><strong>✓ ${esc(t.completed)}</strong></div><div class="done-line"><span>${hoursText(t.totalHours)} · 總用時</span><strong>${number(t.quantity)} obj</strong></div>`;
-  return `<article class="task-card ${isOverdue(t)?'task-overdue':''}" draggable="true" data-id="${t.id}" tabindex="0" aria-label="查看 ${esc(t.batch)}"><div class="card-top"><span class="rank">Rank ${esc(t.rank)}</span><button class="card-menu" data-edit="${t.id}" aria-label="編輯 ${esc(t.batch)}">···</button></div><h3>${esc(t.batch)}</h3><div class="card-quantity">▧ &nbsp; ${number(t.quantity)} obj</div><hr class="card-divider">${body}<select class="card-select move-select" data-move="${t.id}" aria-label="移動 ${esc(t.batch)}"><option value="">移動至…</option>${options(allowed[t.status].map(key=>[key,statuses[key]]))}</select></article>`;
+  const estimateRate=t.status==='backlog'?overallRate:t.status==='active'?memberRates.get(t.person):null;
+  if(estimateRate>0)body+=`<div class="done-line"><span>預期標註時間</span><strong>${number((t.quantity/estimateRate).toFixed(2))} hr</strong></div>`;
+  if(t.status==='done')body=`${person}<div class="done-line"><span>${esc(t.completed)}</span><strong>${esc(t.check)}</strong></div><div class="done-line"><span>${hoursText(t.totalHours)} · 總用時</span><strong>${rateText(t.totalHours>0?t.quantity/t.totalHours:null)}</strong></div>`;
+  return `<article class="task-card ${isOverdue(t)?'task-overdue':''}" draggable="true" data-id="${t.id}" tabindex="0" aria-label="查看 ${esc(t.batch)}"><div class="card-top"><h3>${esc(t.batch)}</h3><span class="rank">Rank ${esc(t.rank)}</span><button class="card-menu" data-edit="${t.id}" aria-label="編輯 ${esc(t.batch)}">···</button></div><div class="card-meta"><span class="card-quantity">${number(t.quantity)} obj</span></div>${body}</article>`;
 }
-function renderBoard(){const tasks=filteredTasks();$('#view').innerHTML=`<div class="board">${Object.entries(statuses).map(([id,label])=>{const group=tasks.filter(t=>t.status===id);return `<section class="column" data-status="${id}" aria-label="${label}"><div class="column-heading"><span class="status-dot"></span>${label}<span class="column-count">${group.length}</span>${id==='backlog'?'<button class="column-add" data-new aria-label="新增資料">＋</button>':''}</div>${group.map(card).join('')||'<div class="column-empty">拖曳卡片至此<br><br>或調整篩選條件</div>'}<p class="column-hint">${id==='backlog'?'選擇人員，開始新的標註':'拖曳卡片以更新進度'}</p></section>`;}).join('')}</div>`;$('#record-summary').textContent=`顯示 ${tasks.length} / ${state.tasks.length} 份資料 · 點擊卡片查看詳情`;}
+function boardColumn(tasks,status){
+  const ascendingDate=(a,b)=>(Date.parse(a)||Infinity)-(Date.parse(b)||Infinity);
+  return tasks.filter(task=>task.status===status).sort((a,b)=>{
+    if(status==='review'){
+      const unchecked=Number(b.check==='未檢查')-Number(a.check==='未檢查');
+      if(unchecked)return unchecked;
+    }
+    if(status==='done')return (b.completed||'').localeCompare(a.completed||'');
+    return ascendingDate(a.createdAt,b.createdAt);
+  });
+}
+function renderBoard(){const tasks=filteredTasks();$('#view').innerHTML=`<div class="board">${Object.entries(statuses).map(([id,label])=>{const group=boardColumn(tasks,id);return `<section class="column" data-status="${id}" aria-label="${label}"><div class="column-heading"><span class="status-dot"></span>${label}<span class="column-count">${group.length}</span>${id==='backlog'?'<button class="column-add" data-new aria-label="新增資料">＋</button>':''}</div>${group.map(card).join('')||'<div class="column-empty">無卡片</div>'}</section>`;}).join('')}</div>`;$('#record-summary').textContent=`顯示 ${tasks.length} / ${state.tasks.length} 份資料`;}
 const dataList = {page:1, size:25, sort:'updated'};
 function dataRows(){
   const rows = filteredTasks();
@@ -164,14 +185,14 @@ function renderData(){
     <td><button class="batch-link" data-edit="${t.id}">${esc(t.batch)}</button><small>Rank ${esc(t.rank)} · ${number(t.quantity)} obj</small></td>
     <td><span class="badge ${t.status}">${statuses[t.status]}</span><small>${esc(personName(t.person))}</small></td>
     <td>${t.start?dateTimeText(t.start):'—'}<small class="${isOverdue(t)?'deadline-warning':''}">${isOverdue(t)?'逾期 · ':''}截止 ${t.deadline?esc(t.deadline):'未設定'}</small></td>
-    <td>${hoursText(t.totalHours)}</td>
+    <td>${hoursText(t.totalHours)}</td><td>${rateText(t.status==='done'&&t.totalHours>0?t.quantity/t.totalHours:null)}</td>
     <td>${esc(t.updatedBy||'未記錄')}<small>${dateTimeText(t.updatedAt)}</small></td>
-    <td>${removeButton('tasks',t)}</td></tr>`).join('');
+    <td class="remove-cell">${removeButton('tasks',t)}</td></tr>`).join('');
   $('#view').innerHTML=`<div class="table-shell data-list">
     <div class="selection-info"><span>已選 ${selectedRows.length} 份 · ${number(selectedRows.reduce((sum,t)=>sum+t.quantity,0))} obj</span>
     <label>排序 <select id="data-sort">${options([['updated','最近修改'],['batch','批次與 Rank'],['deadline','截止日期由近至遠']],dataList.sort)}</select></label></div>
     <div class="data-scroll"><table><thead><tr><th><input type="checkbox" id="select-all" aria-label="勾選本頁資料" ${checked&&checked===visible.length?'checked':''}></th>
-    <th>資料批次</th><th>狀態 / 指派人員</th><th>開始 / 截止時間</th><th>總用時間</th><th>最後修改</th><th>操作</th></tr></thead><tbody>${content}</tbody></table></div>
+    <th>資料批次</th><th>狀態 / 指派人員</th><th>開始 / 截止時間</th><th>總用時間</th><th>效率</th><th>最後修改</th><th class="remove-cell">操作</th></tr></thead><tbody>${content}</tbody></table></div>
     ${visible.length?'':`<div class="empty-state">${state.tasks.length?'沒有符合條件的資料。':'尚無資料，請選擇「新增資料」建立第一份工作。'}</div>`}
     <div class="data-pager"><span>共 ${rows.length} 份 · 第 ${dataList.page} / ${pages} 頁</span>
     <button class="button" data-step="-1" ${dataList.page===1?'disabled':''}>上一頁</button>
@@ -179,7 +200,7 @@ function renderData(){
   $('#select-all').indeterminate=checked>0 && checked<visible.length;
   $('#record-summary').textContent=`顯示 ${visible.length} 份，資料庫共 ${state.tasks.length} 份`;
 }
-function renderPeople(){const people=state.people.filter(p=>[p.name,p.student,p.email].some(v=>v.toLowerCase().includes(query)));$('#view').innerHTML=`<div class="table-shell"><table><thead><tr><th>標註人員</th><th>學號</th><th>電子郵件</th><th>人員狀態</th><th>標註中</th><th>檢查中</th><th>已完成</th><th></th></tr></thead><tbody>${people.map(p=>`<tr data-person-row="${p.id}"><td><button type="button" data-person="${p.id}" class="people-name batch-link"><span class="avatar">${esc(p.name.slice(-2))}</span>${esc(p.name)}</button></td><td>${esc(p.student)}</td><td>${esc(p.email)}</td><td><span class="badge ${p.enabled?'done':''}">${p.enabled?'啟用':'停用'}</span></td>${['active','review','done'].map(s=>`<td>${state.tasks.filter(t=>t.person===p.id&&t.status===s).length}</td>`).join('')}<td>${removeButton('people',p)}</td></tr>`).join('')}</tbody></table>${people.length?'':'<div class="empty-state">找不到符合的人員。</div>'}</div>`;$('#record-summary').textContent=`共 ${people.length} 位標註人員 · ${state.people.filter(p=>p.enabled).length} 位啟用中`;}
+function renderPeople(){const annotators=state.people.filter(p=>!p.isAdministrator);const people=annotators.filter(p=>[p.name,p.student,p.email].some(v=>v.toLowerCase().includes(query)));$('#view').innerHTML=`<div class="table-shell"><table><thead><tr><th>標註人員</th><th>學號</th><th>電子郵件</th><th>人員狀態</th><th>標註中</th><th>檢查中</th><th>已完成</th><th>個人效率</th><th class="remove-cell">操作</th></tr></thead><tbody>${people.map(p=>`<tr data-person-row="${p.id}"><td><button type="button" data-person="${p.id}" class="people-name batch-link"><span class="avatar">${esc(p.name.slice(-2))}</span>${esc(p.name)}</button></td><td>${esc(p.student)}</td><td>${esc(p.email)}</td><td><span class="badge ${p.enabled?'done':''}">${p.enabled?'啟用':'停用'}</span></td>${['active','review','done'].map(s=>`<td>${state.tasks.filter(t=>t.person===p.id&&t.status===s).length}</td>`).join('')}<td>${rateText(memberRates.get(p.id))}</td><td class="remove-cell">${removeButton('people',p)}</td></tr>`).join('')}</tbody></table>${people.length?'':'<div class="empty-state">找不到符合的人員。</div>'}</div>`;$('#record-summary').textContent=`共 ${people.length} 位標註人員 · ${annotators.filter(p=>p.enabled).length} 位啟用中`;}
 const inputField=(label,name,value,type='text',extra='')=>`<label class="field">${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 const selectField=(label,name,items)=>`<label class="field">${label}<select name="${name}">${items}</select></label>`;
 function taskFields(task, mode, target){
@@ -188,7 +209,7 @@ function taskFields(task, mode, target){
   const person=()=>selectField('指派標註人員','person',peopleOptions(task.person));
   const deadline=()=>inputField('指派時必填 Deadline','deadline',task.deadline,'date');
   const review=()=>selectField('檢查狀態','check',options(checks,task.check))+'<div data-result-field '+(task.check==='完成檢查'?'':'hidden')+'>'+selectField('檢查結果（必填）','result',options(results,task.result,'請選擇'))+'</div>';
-  const completion=()=>inputField('完成日期','completed',task.completed,'date')+inputField('總用時間（hr） *','totalHours',task.totalHours,'number','min="0" step="any"');
+  const completion=()=>inputField('完成日期','completed',task.completed||(status==='done'?taipeiToday():''),'date')+inputField('總用時間（hr） *','totalHours',task.totalHours,'number','min="0" step="any"');
   const summary=()=>'<div class="field full">工時由管理員於完成時填寫，單位 hr；不依日期自動計算。</div>';
   const reason=()=>'<label class="field full">退回 / 重開原因（選填）<input name="reason" maxlength="200" placeholder="請說明退回或重新開啟的原因"></label>';
   if(mode==='full')return '<h3 class="form-section">資料識別</h3>'+basic()+'<h3 class="form-section">指派與進度</h3>'+selectField('工作狀態','status',options(Object.entries(statuses),status))+person()+deadline()+inputField('開始標註時間','start',task.start,'datetime-local')+'<h3 class="form-section">檢查</h3>'+review()+'<h3 class="form-section">完成紀錄</h3>'+completion()+summary()+'<div class="field full audit-details">紀錄資訊<small>創建時間：'+dateTimeText(task.createdAt)+'<br>最後修改人員：'+esc(task.updatedBy||'尚未儲存')+'<br>最後修改時間：'+dateTimeText(task.updatedAt)+'</small></div>'+reason();
@@ -197,7 +218,7 @@ function taskFields(task, mode, target){
   if(status==='backlog')fields+=target&&target!==task.status?'<div class="field full">撤回後將清除指派人員與 Deadline。</div>':person()+deadline();
   if(status==='active')fields+=(task.person?'':person())+deadline();
   if(status==='review')fields+=review();
-  if(status==='done')fields+=(target&&target!==task.status?review():'')+inputField('資料數量 / 總物件量（obj）','quantity',task.quantity,'number','required min="0" step="1"')+completion()+summary();
+  if(status==='done')fields+=inputField('資料數量 / 總物件量（obj）','quantity',task.quantity,'number','required min="0" step="1"')+completion()+summary();
   if(target&&((task.status==='active'&&target==='backlog')||(task.status==='review'&&target==='active')||(task.status==='done'&&target==='review')))fields+=reason();
   return fields;
 }
@@ -216,6 +237,7 @@ function prepareTask(values,old,target){
   if('rank' in values)record.rank=String(values.rank).trim();
   if('quantity' in values)record.quantity=Number(values.quantity);
   for(const field of ['totalHours'])if(field in values)record[field]=values[field]===''?null:Number(values[field]);
+  if(record.status==='done' && old.status!=='done')record.check='ITRI檢查';
   if(record.check!=='完成檢查')record.result='';
 
   if(old.status==='backlog'&&record.person)record.status='active';
@@ -236,12 +258,12 @@ function validateTask(t,old,reason){
   for(const field of ['totalHours'])if(t[field]!==null&&t[field]!==undefined&&(!Number.isFinite(t[field])||t[field]<0))return '工時必須為非負數值，單位 hr。';
   if(t.status==='done'&&['totalHours'].some(field=>t[field]===null||t[field]===undefined))return '完成時請填寫總用時間（hr）。';
   if(t.check==='完成檢查'&&!t.result)return '請選擇檢查結果。';
-  if(t.status==='done'&&(t.check!=='完成檢查'||!t.result))return '完成前請選擇「完成檢查」與檢查結果。';
+  if(t.status==='done'&&(!['完成檢查','ITRI檢查'].includes(t.check)))return '完成資料的檢查狀態須為完成檢查或 ITRI檢查。';
   if(t.result&&!results.includes(t.result))return '請選擇有效的檢查結果。';
   if(t.completed&&t.start&&t.completed<new Date(t.start).toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}))return '完成日期不得早於開始日期。';
   return '';
 }
-function transition(t,old,reason){const now=localDate();if(t.status==='active'&&(old.status!=='active'||t.person!==old.person)){t.start=t.start||now;}if(t.status==='backlog'&&old.status!=='backlog'){t.person='';t.deadline='';}if(t.status==='review'&&old.status!=='review'&&old.status!=='done'){t.check='未檢查';t.result='';}if(t.status==='done')t.completed=t.completed||new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});else t.completed='';t.history=[...(old.history||[]),{at:now,from:old.status,to:t.status,reason}];return t;}
+function transition(t,old,reason){const now=localDate();if(t.status==='active'&&(old.status!=='active'||t.person!==old.person)){t.start=t.start||now;}if(t.status==='backlog'&&old.status!=='backlog'){t.person='';t.deadline='';}if(t.status==='review'&&old.status!=='review'&&old.status!=='done'){t.check='未檢查';t.result='';}if(t.status==='done')t.completed=t.completed||taipeiToday();else t.completed='';t.history=[...(old.history||[]),{at:now,from:old.status,to:t.status,reason}];return t;}
 $('#edit-form').addEventListener('submit',async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.target));const old=editing.original;let record={...old,...values},error='';if(editing.kind==='tasks'){record=prepareTask(values,old,editing.target);error=validateTask(record,old,values.reason||'');if(!error)record=transition(record,old,values.reason||'');}else{record.name=values.name.trim();record.student=values.student.trim();record.email=values.email.trim();record.enabled=values.enabled==='true';if(!record.name||!record.student)error='姓名與學號不可為空白。';else if(fresh().people.some(p=>p.id!==record.id&&p.student===record.student))error='此學號已存在，請確認。';}if(!error)error=online ? await online.save(editing.kind,record,old.version) : saveRecord(editing.kind,record,old.version);if(error){$('#form-error').textContent=error;return;}$('#editor').close();if(storageOK)toast('已儲存變更');});
 function navigate(){pendingRemoval=null;page=['board','data','people'].includes(location.hash.slice(1))?location.hash.slice(1):'board';query='';personFilter='';statusFilter='';selected.clear();$('#search').value='';render();}
 window.addEventListener('hashchange',navigate);
@@ -252,7 +274,7 @@ $('#create').onclick=()=>page==='people'?openPerson():openTask();
 $('#close-dialog').onclick=$('#cancel-dialog').onclick=()=>$('#editor').close();
 $('#view').addEventListener('click',e=>{const remove=e.target.closest('[data-remove]');if(remove){handleRemoval(remove);return;}pendingRemoval=null;if(e.target.closest('input,select,label'))return;const taskRow=e.target.closest('[data-task-row]'),personRow=e.target.closest('[data-person-row]');if(taskRow){openTask(taskRow.dataset.taskRow);return;}if(personRow){openPerson(personRow.dataset.personRow);return;}const step=e.target.closest('[data-step]');if(step){dataList.page+=Number(step.dataset.step);renderData();return;}const edit=e.target.closest('[data-edit]'),person=e.target.closest('[data-person]'),cardEl=e.target.closest('.task-card');if(edit)openTask(edit.dataset.edit);else if(person)openPerson(person.dataset.person);else if(e.target.closest('[data-new]'))openTask();else if(cardEl&&!e.target.closest('select,input,button,label'))openTask(cardEl.dataset.id);});
 $('#view').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.task-card')){e.preventDefault();openTask(e.target.dataset.id);}});
-$('#view').addEventListener('change',async e=>{const el=e.target;if(el.matches('[data-move]')){const target=el.value;el.value='';const task=state.tasks.find(t=>t.id===el.dataset.move);if(task && target)await moveTask(task,target);return;}if(el.id==='data-sort'){dataList.sort=el.value;dataList.page=1;renderData();return;}if(el.matches('[data-inline]')){const old=state.tasks.find(t=>t.id===el.dataset.id);if(el.dataset.inline==='person'&&el.value&&old.status==='backlog'){const personId=el.value;render();openTask(old.id,'active');$('#form-fields select[name="person"]').value=personId;return;}if(el.dataset.inline==='check' && el.value==='完成檢查' && !old.result){
+$('#view').addEventListener('change',async e=>{const el=e.target;if(el.id==='data-sort'){dataList.sort=el.value;dataList.page=1;renderData();return;}if(el.matches('[data-inline]')){const old=state.tasks.find(t=>t.id===el.dataset.id);if(el.dataset.inline==='person'&&el.value&&old.status==='backlog'){const personId=el.value;render();openTask(old.id,'active');$('#form-fields select[name="person"]').value=personId;return;}if(el.dataset.inline==='check' && el.value==='完成檢查' && !old.result){
   render();openTask(old.id);
   const check=$('#form-fields select[name="check"]');check.value='完成檢查';
   check.dispatchEvent(new Event('change',{bubbles:true}));
@@ -306,16 +328,30 @@ if(!online)$('#admin-select').addEventListener('change',event=>{currentAdmin=adm
 $('#form-fields').addEventListener('change',event=>{if(editing?.kind==='tasks'&&event.target.name==='person'&&event.target.value&&editing.original.status==='backlog'){const statusInput=$('#form-fields select[name="status"]');if(statusInput)statusInput.value='active';}});
 setInterval(()=>{if(!$('#editor').open&&!dragged&&document.activeElement?.tagName!=='SELECT')render();},30000);
 
-for(const id of ['date-field','date-from','date-to'])$('#'+id).addEventListener('change',()=>{dateField=$('#date-field').value;dateFrom=$('#date-from').value;dateTo=$('#date-to').value;render();});
-$('#clear-dates').addEventListener('click',()=>{dateFrom='';dateTo='';$('#date-from').value='';$('#date-to').value='';render();});
 
 if(online)online.start();
 
 $('#form-fields').addEventListener('change',event=>{
-  if(event.target.name!=='check')return;
-  const needsResult=event.target.value==='完成檢查';
+  if(!['check','status'].includes(event.target.name))return;
+  if(event.target.name==='status'&&event.target.value==='done'){
+    const completed=$('#form-fields input[name="completed"]');
+    if(completed&&!completed.value)completed.value=taipeiToday();
+  }
+  const check=$('#form-fields select[name="check"]');
+  if(!check)return;
+  const status=$('#form-fields select[name="status"]');
+  const completing=status?.value==='done' && editing.original.status!=='done';
+  if(completing)check.value='ITRI檢查';
+  check.disabled=completing;
+  const needsResult=check.value==='完成檢查';
   $('#form-fields [data-result-field]').hidden=!needsResult;
   const result=$('#form-fields select[name="result"]');
   result.required=needsResult;
   if(!needsResult)result.value='';
+});
+
+$('#form-fields').addEventListener('click',event=>{
+  const input=event.target;
+  if(!['deadline','completed'].includes(input.name)||input.type!=='date'||!input.showPicker)return;
+  try{input.showPicker();}catch{/* The native calendar icon remains available. */}
 });

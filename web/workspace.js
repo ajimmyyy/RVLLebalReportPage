@@ -26,6 +26,7 @@ window.RVL = (() => {
   function fromApi(row, kind) {
     const item = {id:row.id,version:row.version,status:row.status,code:'RVL-'+row.id,
       createdAt:row.created_at,updatedAt:row.updated_at,updatedBy:row.updated_by_name || '管理員 #'+row.updated_by};
+    if(kind==='people')item.isAdministrator=row.is_administrator===true;
     for (const [key,column] of Object.entries(kind==='tasks'?columns:personColumns)) {
       const value = row[column];
       if (dates.has(key)) item[key]=localTime(value);

@@ -43,7 +43,7 @@ const passed = vm.runInContext(`(() => {
   const full=taskFields(review,'full');
   check('data editor includes all fields',['batch','rank','quantity','status','person','deadline','start','completed','check','result','totalHours'].every(name=>hasField(full,name))&&full.includes('最後修改人員'));
   check('board creation has basic fields',hasField(taskFields(state.tasks[0],'create'),'batch'));
-  check('completion transition includes prerequisites',hasField(taskFields(review,'board','done'),'check')&&hasField(taskFields(review,'board','done'),'totalHours'));
+  check('completion transition includes prerequisites',!hasField(taskFields(review,'board','done'),'check')&&hasField(taskFields(review,'board','done'),'totalHours'));
   check('reverse transition asks reason',hasField(taskFields(review,'board','active'),'reason'));
   const partial=prepareTask({check:'完成檢查',result:'通過'},review);
   check('partial preserves hidden values',partial.quantity===review.quantity&&partial.rank===review.rank&&partial.annotationHours===review.annotationHours&&partial.deadline===review.deadline);
@@ -55,17 +55,18 @@ const passed = vm.runInContext(`(() => {
   check('scoped submit persists pass',saved.result==='通過'&&saved.check==='完成檢查');
   check('scoped submit preserves hidden fields',saved.quantity===review.quantity&&saved.annotationHours===review.annotationHours&&saved.createdAt===review.createdAt);
   check('scoped submit updates audit',saved.updatedBy===currentAdmin.name&&!!saved.updatedAt);
-  page='board';dateField='createdAt';dateFrom='2026-12-10';dateTo='2026-12-11';
-  check('range includes start midnight',matchesDateRange({createdAt:'2026-12-10T00:00:00'}));
-  check('range includes end day',matchesDateRange({createdAt:'2026-12-11T23:59:59.999'}));
-  check('range excludes following midnight',!matchesDateRange({createdAt:'2026-12-12T00:00:00'}));
-  check('range excludes missing date',!matchesDateRange({createdAt:null}));
-  dateFrom='';check('open start supported',matchesDateRange({createdAt:'2020-01-01T00:00:00'}));
-  dateFrom='2026-12-12';check('reversed range empty',!matchesDateRange({createdAt:'2026-12-11T12:00:00'}));
-  dateFrom='2026-12-10';dateTo='';dateField='deadline';
-  check('selected date field used',matchesDateRange({createdAt:'2020-01-01',deadline:'2026-12-11T12:00:00'}));
-  page='data';check('date filter only affects board',matchesDateRange({deadline:null}));
-  page='board';$('#clear-dates').handlers.click();check('clear dates restores all',dateFrom===''&&dateTo===''&&filteredTasks().length===state.tasks.length);
+  const rates=productivity([{status:'done',quantity:100,totalHours:2,person:'p1'},{status:'done',quantity:50,totalHours:3,person:'p2'},{status:'done',quantity:999,totalHours:0,person:'p1'}]);
+  check('weighted overall and personal rates',rates.overall===30&&rates.members.get('p1')===50);
+  const ordering=[
+    {id:'checked',status:'review',check:'完成檢查',createdAt:'2026-12-01'},
+    {id:'new',status:'review',check:'未檢查',createdAt:'2026-12-03'},
+    {id:'old',status:'review',check:'未檢查',createdAt:'2026-12-02'}
+  ];
+  check('unchecked first, oldest within group',boardColumn(ordering,'review').map(t=>t.id).join(',')==='old,new,checked');
+  check('newest completion first',boardColumn(ordering.map(t=>({...t,status:'done',completed:t.createdAt})),'done')[0].id==='new');
+  check('completion form defaults to Taipei today',taskFields(review,'board','done').includes('name="completed" type="date" value="'+taipeiToday()+'"'));
+  const completion=prepareTask({totalHours:'2'},review,'done');
+  check('completion defaults to ITRI with no result',completion.check==='ITRI檢查'&&completion.result===''&&!validateTask(completion,review,''));
   check('rank seed formatted',state.tasks.every(t=>validRank(t.rank)));
   for(const rank of ['1','01','1000','-01','1.2','abc'])check('reject rank '+rank,!!validateTask({...review,rank},review,''));
   check('rank 001 accepted',!validateTask({...review,rank:'001'},review,''));

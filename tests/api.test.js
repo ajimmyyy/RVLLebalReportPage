@@ -16,7 +16,7 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
     return {sub:id,email:id,email_verified:true,name:id};
   }});
   t.after(async()=>{await app.close();await pool.end();await owner.query('DROP SCHEMA '+schema+' CASCADE');await owner.end();});
-  for(const file of ['001_initial.sql','002_api_requests.sql','003_deadline_date.sql','004_review_states.sql','005_completion_date.sql'])await pool.query(await readFile(new URL('../db/'+file,import.meta.url),'utf8'));
+  for(const file of ['001_initial.sql','002_api_requests.sql','003_deadline_date.sql','004_review_states.sql','005_completion_date.sql','006_completion_itri.sql'])await pool.query(await readFile(new URL('../db/'+file,import.meta.url),'utf8'));
   const url=await app.listen({port:0,host:'127.0.0.1'});
   const call=(method,path,body,cookie,key)=>fetch(url+'/api/'+path,{method,headers:{...(body?{'Content-Type':'application/json'}:{}),...(cookie?{cookie}:{}),...(key?{'Idempotency-Key':key}:{})},body:body?JSON.stringify(body):undefined});
   async function expect(code,...args){
@@ -43,6 +43,7 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
       const reader=response.body.getReader();assert.match(Buffer.from((await reader.read()).value).toString(),/event: ready/);return reader;
     }));
     const person={name:'測試',student_number:'0001',email:'worker@example.test'};
+    await expect(422,'POST','annotators',{...person,email:emails[0].toUpperCase()},a);
     const p=await expect(201,'POST','annotators',person,a,'create-person');
     await Promise.all(readers.map(async reader=>{
       const chunk=await Promise.race([reader.read(),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('SSE timeout')),2500);timer.unref();})]);
@@ -69,10 +70,10 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
     await expect(200,'POST',move,{version:2,status:'review'},b);
     assert.equal(assigned.deadline,'2099-01-01');
     await expect(422,'PATCH',path,{version:3,check_status:'完成檢查'},a);
-    const finish={version:3,status:'done',check_status:'完成檢查',check_result:'通過'};
+    const finish={version:3,status:'done'};
     await expect(422,'POST',move,finish,a);
     const done=await expect(200,'POST',move,{...finish,total_hours:2},a,'finish');
-    assert.match(done.completed_at,/^\d{4}-\d{2}-\d{2}$/);assert.ok(!('annotation_hours' in done));assert.equal(done.status,'done');assert.equal(done.updated_by,admin.id);assert.equal(done.quantity,3);
+    assert.match(done.completed_at,/^\d{4}-\d{2}-\d{2}$/);assert.ok(!('annotation_hours' in done));assert.equal(done.status,'done');assert.equal(done.check_status,'ITRI檢查');assert.equal(done.check_result,null);assert.equal(done.updated_by,admin.id);assert.equal(done.quantity,3);
     await expect(200,'POST',move,{...finish,total_hours:2},a,'finish');
     assert.equal((await expect(200,'GET',path+'/history',null,b)).length,4);
     assert.equal((await expect(200,'GET','tasks',null,a)).length,1);

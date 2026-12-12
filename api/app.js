@@ -69,13 +69,17 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
     app.get(base,async()=> (await pool.query(
       'SELECT r.*, a.display_name AS updated_by_name FROM '+table+
       ' r JOIN administrators a ON a.id=r.updated_by ORDER BY r.id'
-    )).rows);
+    )).rows.map(row=>table==='annotators'
+      ? {...row,is_administrator:adminEmails.has(row.email.trim().toLowerCase())}
+      : row));
     app.get(base+'/:id',async req=>{
       const {rows}=await pool.query('SELECT * FROM '+table+' WHERE id=$1',[req.params.id]);
       if(!rows[0])fail(404,'找不到紀錄');return rows[0];
     });
     const write=transition=>async(req,reply)=>{
-      const {record,replay}=await mutate(pool,table,req.params.id,transition,req.body,req.admin.id,req.headers['idempotency-key']);
+      if(table==='annotators' && typeof req.body?.email==='string' && adminEmails.has(req.body.email.trim().toLowerCase()))
+        fail(422,'管理員登入帳號不能列為標註人員');
+      const {record,replay}=await mutate(pool,table,req.params.id,transition,req.body,req.admin.id,req.headers['idempotency-key'],adminEmails);
       if(!replay){
         const event={entity:table,id:record.id,version:record.version};
         for(const stream of streams.keys())stream.write('id: '+[table,record.id,record.version].join('-')+'\nevent: change\ndata: '+JSON.stringify(event)+'\n\n');
