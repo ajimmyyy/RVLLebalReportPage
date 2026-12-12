@@ -4,6 +4,7 @@ import {Board} from './Board';
 import {DataList,PeopleList} from './Lists';
 import {Editor,Options,statusOptions} from './Editor';
 import {PersonSelect} from './PersonSelect';
+import {TimeCalculator} from './TimeCalculator';
 import {googleButton,message,useWorkspace} from './data';
 import {assignmentCounts,format,overdue,personName,productivity,rateLabel,today} from './model';
 import type {EditorState,Kind,Status,Task} from './model';
@@ -83,7 +84,10 @@ function App(){
           {!admin&&workspace.connection==='尚未登入'&&<Login login={workspace.login} notify={notify}/>}</div>
       </div></header>
       {admin&&loaded&&<div className="content" id="workspace">
-        <section className="page-heading"><h1>{labels[page]}</h1><button className="button primary" id="create" onClick={create}>{page==='people'?'＋ 新增人員':'＋ 新增資料'}</button></section>
+        <section className="page-heading"><h1>{labels[page]}</h1><div className="page-actions">
+          <TimeCalculator/>
+          <button className="button primary" id="create" onClick={create}>{page==='people'?'＋ 新增人員':'＋ 新增資料'}</button>
+        </div></section>
         <section className="stats" aria-label="工作統計">{stats.map(([label,count,note])=><article className="stat" key={label}><span className="stat-label">{label}</span><div className="stat-value">{count}<small>份</small></div>{note&&<div className="stat-note">{note}</div>}</article>)}</section>
         <section className="work-area"><div className="toolbar"><div className="filters"><label className="search"><span aria-hidden="true">⌕</span>
           <input id="search" type="search" aria-label="搜尋" placeholder={page==='people'?'搜尋姓名、學號、電子郵件…':'搜尋批次、標註人員…'} value={search} onChange={e=>setSearch(e.target.value)}/></label>

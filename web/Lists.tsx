@@ -1,6 +1,7 @@
 import {useState} from 'react';
-import {dateTime,format,overdue,personName,rate,rateLabel,statuses} from './model';
+import {dateTime,format,overdue,personName,rate,rateLabel,statuses,taskDurationLabel} from './model';
 import type {EditorState,Kind,Person,Snapshot,Task} from './model';
+import {PersonAvatar} from './PersonAvatar';
 
 type Remove=(kind:Kind,id:string,version:string)=>Promise<void>;
 export function Removal({kind,row,remove,saving}:{kind:Kind;row:Task|Person;remove:Remove;saving:boolean}){
@@ -42,7 +43,7 @@ export function DataList({data,tasks,edit,remove,saving}:{data:Snapshot;tasks:Ta
         <td><button className="batch-link">{t.batch}</button><small>Rank {t.rank} · {format(t.quantity)} obj</small></td>
         <td><span className={'badge '+t.status}>{statuses[t.status]}</span><small>{personName(data.people,t.annotator_id)}</small></td>
         <td>{t.started_at??'—'}<small className={overdue(t)?'deadline-warning':undefined}>{overdue(t)&&'逾期 · '}截止 {t.deadline??'未設定'}</small></td>
-        <td>{t.total_hours==null?'—':format(Number(t.total_hours))+' hr'}</td><td>{rateLabel(rate(t))}</td>
+        <td>{taskDurationLabel(t.total_hours)}</td><td>{rateLabel(rate(t))}</td>
         <td>{t.updated_by_name??'未記錄'}<small>{dateTime(t.updated_at)}</small></td>
         <td className="remove-cell" onClick={e=>e.stopPropagation()}><Removal kind="tasks" row={t} remove={remove} saving={saving}/></td>
       </tr>)}</tbody></table></div>
@@ -58,8 +59,8 @@ export function PeopleList({data,query,members,edit,remove,saving}:{data:Snapsho
   const people=annotators.filter(p=>[p.name,p.email,p.student_number].some(value=>value.toLowerCase().includes(query)));
   return <><div className="table-shell"><table><thead><tr>{['標註人員','學號','電子郵件','人員狀態','標註中','檢查中','已完成','個人效率'].map(title=><th key={title}>{title}</th>)}<th className="remove-cell">操作</th></tr></thead>
     <tbody>{people.map(p=><tr key={p.id} data-person-row={p.id} onClick={()=>edit({kind:'people',row:p})}>
-      <td><button className="people-name batch-link"><span className="avatar">{p.name.slice(-2)}</span>{p.name}</button></td>
-      <td>{p.student_number}</td><td>{p.email}</td><td><span className={'badge '+(p.enabled?'done':'')}>{p.enabled?'啟用':'停用'}</span></td>
+      <td><button className="people-name batch-link"><PersonAvatar id={p.id} name={p.name}/>{p.name}</button></td>
+      <td>{p.student_number}</td><td>{p.email}</td><td><span className={'badge '+(p.enabled?'enabled':'disabled')}>{p.enabled?'啟用':'停用'}</span></td>
       {(['active','review','done'] as const).map(status=><td key={status}>{data.tasks.filter(t=>t.annotator_id===p.id&&t.status===status).length}</td>)}
       <td>{rateLabel(members.get(p.id))}</td><td className="remove-cell" onClick={e=>e.stopPropagation()}><Removal kind="people" row={p} remove={remove} saving={saving}/></td>
     </tr>)}</tbody></table>{!people.length&&<div className="empty-state">找不到符合的人員。</div>}</div>

@@ -18,6 +18,12 @@ export type EditorState = {kind:'tasks'; row:Task|null; target?:Status; person?:
   | {kind:'people'; row:Person|null};
 export const today = () => new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
 export const format = (n:number) => n.toLocaleString('zh-TW',{maximumFractionDigits:2});
+export const splitDuration = (minutes:number) => ({hours:Math.floor(minutes/60),minutes:minutes%60});
+export const durationLabel = (totalMinutes:number) => {
+  const {hours,minutes}=splitDuration(totalMinutes);
+  return `${format(hours)} 小時 ${minutes} 分鐘`;
+};
+export const taskDurationLabel = (hours:Task['total_hours']) => hours==null?'—':durationLabel(Math.round(Number(hours)*60));
 export const dateTime = (date?:string|null) => date ? new Date(date).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}) : '—';
 export const overdue = (task:Task) => task.status==='active' && !!task.deadline && task.deadline<today();
 export const rate = (task:Task) => task.status==='done' && Number(task.total_hours)>0 ? task.quantity/Number(task.total_hours) : null;

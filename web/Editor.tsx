@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
 import type {FormEvent,InputHTMLAttributes,ReactNode} from 'react';
-import {checks,dateTime,moves,personName,results,statuses,today} from './model';
+import {checks,dateTime,moves,personName,results,splitDuration,statuses,today} from './model';
 import type {AssignmentCounts,EditorState,Snapshot,Status} from './model';
 import {message} from './data';
 import {PersonSelect} from './PersonSelect';
+import {TimeCalculator} from './TimeCalculator';
 
 type Option=[string,string];
 export const statusOptions=Object.entries(statuses) as Option[];
@@ -30,6 +31,12 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
   const [stage,setStage]=useState<Status>(editor.kind==='tasks'?(editor.target??task?.status??'backlog'):'backlog');
   const [check,setCheck]=useState(editor.kind==='tasks'?(editor.check??task?.check_status??checks[0]):checks[0]);
   const [completed,setCompleted]=useState(task?.completed_at??(stage==='done'?today():''));
+  const [duration,setDuration]=useState(()=>{
+    if(task?.total_hours==null)return {hours:'',minutes:''};
+    const {hours,minutes}=splitDuration(Math.round(Number(task.total_hours)*60));
+    return {hours:String(hours),minutes:String(minutes)};
+  });
+  const [durationEdited,setDurationEdited]=useState(false);
   const completing=stage==='done'&&task?.status!=='done';
   const latest=editor.row&&data[editor.kind].find(entry=>entry.id===editor.row!.id);
   const conflict=editor.row&&(!latest||latest.version!==editor.row.version);
@@ -58,7 +65,11 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
       }
       if(values.reason===null)delete values.reason;
       if('quantity' in fields)values.quantity=Number(fields.quantity);
-      if('total_hours' in fields)values.total_hours=fields.total_hours===''?null:Number(fields.total_hours);
+      if('duration_hours' in fields){
+        const blank=duration.hours===''&&duration.minutes==='';
+        if(blank&&next==='done'){setError('請填寫總用時間。');return;}
+        if(durationEdited)values.total_hours=blank?null:(Number(duration.hours)*60+Number(duration.minutes))/60;
+      }
       if(check!==checks[1] && 'check_status' in values)values.check_result=null;
       if(completing){delete values.check_status;delete values.check_result;values.completed_at=completed||today();}
       if(next==='active'&&!(values.deadline??task?.deadline)){setError('指派時請填寫 Deadline。');return;}
@@ -95,7 +106,23 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
     const review=<><Select label="檢查狀態" name="check_status" value={completing?'ITRI檢查':check} onChange={setCheck} items={choices(checks)} disabled={completing}/>
       {!completing&&check===checks[1]&&<Select label="檢查結果（必填）" name="check_result" value={task?.check_result??''} items={ [['','請選擇'],...choices(results)] } required/>}</>;
     const completion=<><Field label="完成日期" name="completed_at" type="date" value={completed} onChange={e=>setCompleted(e.target.value)}/>
-      <Field label="總用時間（hr）" name="total_hours" type="number" min={0} step="any" defaultValue={task?.total_hours??''} required={stage==='done'}/></>;
+      <div className="duration-field field full">
+        <fieldset>
+          <legend>總用時間{stage==='done'?' *':''}</legend>
+          <div className="time-inputs">
+            <Field label="小時" name="duration_hours" type="number" min={0} step={1} value={duration.hours} onChange={event=>{
+              setDuration({...duration,hours:event.target.value});setDurationEdited(true);
+            }}/>
+            <Field label="分鐘" name="duration_minutes" type="number" min={0} max={59} step={1} value={duration.minutes} onChange={event=>{
+              setDuration({...duration,minutes:event.target.value});setDurationEdited(true);
+            }}/>
+          </div>
+        </fieldset>
+        <TimeCalculator onApply={total=>{
+          const {hours,minutes}=splitDuration(total);
+          setDuration({hours:String(hours),minutes:String(minutes)});setDurationEdited(true);
+        }}/>
+      </div></>;
     const reason=<label className="field full">退回 / 重開原因（選填）<input name="reason" maxLength={200}/></label>;
     body=editor.full?<><h3 className="form-section">資料識別</h3>{basic}
       <h3 className="form-section">指派與進度</h3>
@@ -116,7 +143,7 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
   }
   return <dialog ref={dialog} id="editor" aria-labelledby="dialog-title" onCancel={event=>{event.preventDefault();if(!saving)onClose();}}>
     <form onSubmit={submit}><div className="dialog-heading"><h2 id="dialog-title">{title}</h2>
-      <button type="button" className="icon-button" id="close-dialog" aria-label="關閉" onClick={onClose} disabled={saving}/></div>
+      <button type="button" className="icon-button close-dialog" id="close-dialog" aria-label="關閉" onClick={onClose} disabled={saving}/></div>
       <div className="form-grid" id="form-fields">{body}</div>
       <p id="form-error" role="alert">{conflict?latest?'資料已更新，請重新開啟最新版本。':'此筆資料已移除。':error}</p>
       <div className="dialog-footer"><span>變更將同步至工作空間</span><button type="button" className="button" onClick={onClose} disabled={saving}>取消</button>

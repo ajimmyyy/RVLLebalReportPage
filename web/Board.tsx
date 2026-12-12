@@ -1,7 +1,8 @@
 import {useState} from 'react';
 import {Options} from './Editor';
+import {PersonAvatar} from './PersonAvatar';
 import {PersonSelect} from './PersonSelect';
-import {boardColumn,checks,format,moves,overdue,personName,rate,rateLabel,statuses,results} from './model';
+import {boardColumn,checks,format,moves,overdue,personName,rate,rateLabel,statuses,results,taskDurationLabel} from './model';
 import type {AssignmentCounts,EditorState,Snapshot,Status,Task} from './model';
 type Edit = (editor:EditorState)=>void;
 
@@ -41,7 +42,7 @@ export function Board({data,tasks,counts,overall,members,edit,change}:{data:Snap
           </div>
           {status==='backlog'?<label className="inline-label">指派標註人員<PersonSelect people={data.people} counts={counts} className="card-select" value="" onChange={event=>{
             if(event.target.value)edit({kind:'tasks',row:task,target:'active',person:event.target.value});
-          }}/></label>:<div className="card-person"><span className="avatar">{name.slice(-2)}</span>{name}</div>}
+          }}/></label>:<div className="card-person"><PersonAvatar id={task.annotator_id} name={name}/>{name}</div>}
           {status==='active'&&<div className="card-bottom"><span>標註截止日期</span><button className={'date-chip'+(overdue(task)?' overdue':'')} onClick={open}>{overdue(task)&&'逾期 · '}{task.deadline??'未設定'} ↗</button></div>}
           {status==='review'&&<div className="review-controls"><label><span className="inline-label">檢查狀態</span>
             <select className="card-select" value={task.check_status} onChange={event=>{
@@ -53,7 +54,7 @@ export function Board({data,tasks,counts,overall,members,edit,change}:{data:Snap
           </div>}
           {!!estimate&&estimate>0&&<div className="done-line"><span>預期標註時間</span><strong>{format(task.quantity/estimate)} hr</strong></div>}
           {status==='done'&&<><div className="done-line"><span>{task.completed_at}</span><strong>{task.check_status}</strong></div>
-            <div className="done-line"><span>{format(Number(task.total_hours))} hr · 總用時</span><strong>{rateLabel(rate(task))}</strong></div></>}
+            <div className="done-line"><span>{taskDurationLabel(task.total_hours)} · 總用時</span><strong>{rateLabel(rate(task))}</strong></div></>}
         </article>;
       })}
     </section>;
