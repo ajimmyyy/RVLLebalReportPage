@@ -26,6 +26,11 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
   }
   await expect(200,'GET','health');
   await expect(401,'GET','tasks');
+  for(const path of ['annotators','annotators/1','tasks/1','tasks/1/history','events','session']){
+    const response=await call('GET',path);
+    assert.equal(response.status,401);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+  }
   await expect(401,'POST','session',{credential:'invalid'});
   await expect(403,'POST','session',{credential:'unlisted'});
   const cookies=[];
@@ -34,12 +39,14 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
     assert.equal(login.status,200);cookies.push(login.headers.get('set-cookie').split(';')[0]);
   }
   const [a,b,c]=cookies;
+  assert.equal((await call('GET','session',null,a)).headers.get('cache-control'),'no-store');
   const admin=await expect(200,'GET','session',null,a);
   const aborters=[];
   try {
     const readers=await Promise.all(cookies.map(async cookie=>{
       const controller=new AbortController();aborters.push(controller);
       const response=await fetch(url+'/api/events',{headers:{cookie},signal:controller.signal});
+      assert.equal(response.headers.get('cache-control'),'no-store');
       const reader=response.body.getReader();assert.match(Buffer.from((await reader.read()).value).toString(),/event: ready/);return reader;
     }));
     const person={name:'測試',student_number:'0001',email:'worker@example.test'};

@@ -25,8 +25,9 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
     else if(/^2[23]/.test(error.code??'')){status=422;message='欄位格式或資料條件不符';}
     reply.code(status).send({error:status>=500?'服務暫時無法處理請求':message,...error.details});
   });
-  app.addHook('preHandler',async request=>{
+  app.addHook('preHandler',async (request,reply)=>{
     if(request.routeOptions.config.publicAsset)return;
+    reply.header('Cache-Control','no-store');
     if(request.url.split('?')[0]==='/api/health'||(request.method==='POST'&&request.url==='/api/session'))return;
     const token=request.headers.cookie?.match(/(?:^|;\s*)rvl_session=([a-f0-9]+)/)?.[1];
     const session=sessions.get(token);
@@ -71,7 +72,7 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
   app.get('/api/events',async(req,reply)=>{
     reply.hijack();
     const stream=reply.raw;
-    stream.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','X-Accel-Buffering':'no'});
+    stream.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});
     stream.write('event: ready\ndata: {}\n\n');
     streams.set(stream,req.token);stream.on('close',()=>streams.delete(stream));
   });
