@@ -3,6 +3,23 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "scripts": {"start":"node api/server.js","test":"node --test tests/api.test.js"},
-  "dependencies": {"fastify":"^5.0.0","pg":"^8.0.0","google-auth-library":"^10.0.0"}
+  "scripts": {
+    "start": "node api/server.js",
+    "test": "node --test tests/api.test.js",
+    "build": "tsc -p web/tsconfig.json && vite build web --outDir dist",
+    "prestart": "npm run build"
+  },
+  "dependencies": {
+    "fastify": "^5.0.0",
+    "google-auth-library": "^10.0.0",
+    "pg": "^8.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
 }

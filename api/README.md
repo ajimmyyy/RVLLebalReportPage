@@ -1,6 +1,6 @@
 # RVL 管理 API
 
-啟動服務後，從瀏覽器開啟服務根網址即可進入共用工作空間。工作看板、資料管理及人員管理共用 Google 登入、API 儲存、SSE 通知及重連校正。開啟中的表單會保留輸入並提示版本衝突。單獨開啟 demo/index.html 則使用本機範例資料。
+啟動服務後，從瀏覽器開啟服務根網址即可進入共用工作空間。工作看板、資料管理及人員管理共用 Google 登入、API 儲存、SSE 通知及重連校正。開啟中的表單會保留輸入並提示版本衝突。
 
 後端使用 Node.js 22、Fastify 與 PostgreSQL 17。所有管理員權限相同，正式登入驗證 Google ID token，並核對設定的管理員郵件清單。
 
@@ -12,7 +12,7 @@
 & .local-db/node-v22.22.0-win-x64/node.exe api/server.js
 ```
 
-若使用系統安裝的 Node.js，可改用 `npm start`。預設位址為 `http://127.0.0.1:3000`，HOST 與 PORT 可覆寫。正式使用時由同來源 HTTPS 反向代理轉送 API，包括 SSE 串流。Cookie 預設 Secure，純 HTTP 開發時可設定 COOKIE_SECURE=false。前端 Demo 目前使用本機儲存。
+初次啟動或修改前端後，請先執行 `npm run build`，由 API 提供 `web/dist` 的前端產物。使用系統 Node.js 時可執行 `npm start`，它會先建置前端。預設位址為 `http://127.0.0.1:3000`，HOST 與 PORT 可覆寫。正式使用時由同來源 HTTPS 反向代理轉送 API，包括 SSE 串流。Cookie 預設 Secure，純 HTTP 開發時可設定 COOKIE_SECURE=false。
 
 ## HTTP 介面
 

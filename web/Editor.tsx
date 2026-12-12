@@ -1,0 +1,132 @@
+import {useEffect,useRef,useState} from 'react';
+import type {FormEvent,InputHTMLAttributes,ReactNode} from 'react';
+import {checks,dateTime,moves,personName,results,statuses,today} from './model';
+import type {EditorState, Person, Snapshot, Status} from './model';
+import {message} from './data';
+
+type Option=[string,string];
+export const statusOptions=Object.entries(statuses) as Option[];
+const choices=(values:string[]):Option[]=>values.map(value=>[value,value]);
+export function Options({items}:{items:Option[]}){
+  return <>{items.map(([value,label])=><option key={value} value={value}>{label}</option>)}</>;
+}
+export function personOptions(people:Person[], current?:string|null):Option[]{
+  return [['','選擇標註人員'],...people.filter(p=>(p.enabled&&!p.is_administrator)||p.id===current)
+    .map((p):Option=>[p.id,p.name+(p.is_administrator?'（原指派）':p.enabled?'':'（停用）')])];
+}
+function Field({label,...props}:InputHTMLAttributes<HTMLInputElement>&{label:string}){
+  return <label className="field">{label}<input {...props} onClick={event=>{
+    if(props.type==='date'){try{event.currentTarget.showPicker?.();}catch{/* Native control remains available. */}}
+  }}/></label>;
+}
+function Select({label,name,items,value,onChange,disabled,required}:{label:string;name:string;items:Option[];value:string;onChange?:(value:string)=>void;disabled?:boolean;required?:boolean}){
+  return <label className="field">{label}<select name={name} {...(onChange?{value,onChange:event=>onChange(event.target.value)}:{defaultValue:value})} disabled={disabled} required={required}><Options items={items}/></select></label>;
+}
+const localTime=(value?:string|null)=>{
+  if(!value)return '';
+  const d=new Date(value);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());
+  return d.toISOString().slice(0,16);
+};
+export type Save = (kind:EditorState['kind'],method:string,id:string|null,values:Record<string,unknown>,target?:Status,draftKey?:string)=>Promise<void>;
+
+export function Editor({editor,data,onClose,save,saving}:{editor:EditorState; data:Snapshot;onClose:()=>void;save:Save;saving:boolean}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const draft=useRef(globalThis.crypto?.randomUUID?.()??String(Math.random()));
+  const [error,setError]=useState('');
+  const task=editor.kind==='tasks'?editor.row:null;
+  const person=editor.kind==='people'?editor.row:null;
+  const [stage,setStage]=useState<Status>(editor.kind==='tasks'?(editor.target??task?.status??'backlog'):'backlog');
+  const [check,setCheck]=useState(editor.kind==='tasks'?(editor.check??task?.check_status??checks[0]):checks[0]);
+  const [completed,setCompleted]=useState(task?.completed_at??(stage==='done'?today():''));
+  const completing=stage==='done'&&task?.status!=='done';
+  const latest=editor.row&&data[editor.kind].find(entry=>entry.id===editor.row!.id);
+  const conflict=editor.row&&(!latest||latest.version!==editor.row.version);
+  useEffect(()=>{dialog.current?.showModal();},[]);
+  const title=editor.kind==='people'?(person?'人員詳情與編輯':'新增標註人員'):
+    task?(editor.full?'完整資料編輯':editor.target?'移至'+statuses[stage]:statuses[stage]+' · 編輯'):'新增資料';
+
+  async function submit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(conflict||saving)return;
+    setError('');
+    const fields=Object.fromEntries(new FormData(event.currentTarget)) as Record<string,string>;
+    const id=editor.row?.id??null;
+    const values:Record<string,unknown>={};
+    let target:Status|undefined;
+    if(editor.kind==='people'){
+      Object.assign(values,{name:fields.name.trim(),email:fields.email.trim(),student_number:fields.student_number.trim(),enabled:fields.enabled==='true'});
+    }else{
+      const next=(!task||task.status==='backlog')&&fields.annotator_id?'active':stage;
+      if(task&&next!==task.status){
+        if(!moves[task.status].includes(next)){setError('請依工作欄位的順序移動。');return;}
+        target=next;values.status=next;
+      }
+      for(const key of ['batch','rank','annotator_id','deadline','completed_at','check_status','check_result','reason']){
+        if(key in fields)values[key]=fields[key].trim()||null;
+      }
+      if(values.reason===null)delete values.reason;
+      if('quantity' in fields)values.quantity=Number(fields.quantity);
+      if('total_hours' in fields)values.total_hours=fields.total_hours===''?null:Number(fields.total_hours);
+      if('started_at' in fields && fields.started_at!==localTime(task?.started_at))values.started_at=fields.started_at?new Date(fields.started_at).toISOString():null;
+      if(check!==checks[1] && 'check_status' in values)values.check_result=null;
+      if(completing){delete values.check_status;delete values.check_result;values.completed_at=completed||today();}
+      if(next==='active'&&!(values.deadline??task?.deadline)){setError('指派時請填寫 Deadline。');return;}
+    }
+    if(editor.row){
+      const previous=editor.row as unknown as Record<string,unknown>;
+      for(const key of Object.keys(values)){
+        if(values[key]===previous[key]||(key==='total_hours'&&values[key]!=null&&previous[key]!=null&&Number(values[key])===Number(previous[key])))delete values[key];
+      }
+      if(!Object.keys(values).length){onClose();return;}
+      values.version=editor.row.version;
+    }
+    try{await save(editor.kind,target||!id?'POST':'PATCH',id,values,target,draft.current);onClose();}
+    catch(err){setError(message(err));}
+  }
+
+  let body:ReactNode;
+  if(editor.kind==='people'){
+    body=<>
+      <Field label="姓名 *" name="name" defaultValue={person?.name} required maxLength={40}/>
+      <Field label="學號 *" name="student_number" defaultValue={person?.student_number} required maxLength={40}/>
+      <Field label="電子郵件 *" name="email" type="email" defaultValue={person?.email} required maxLength={150}/>
+      <Select label="人員狀態" name="enabled" value={String(person?.enabled??true)} items={ [['true','啟用'],['false','停用']] }/>
+    </>;
+  }else{
+    const quantity=<Field label="資料數量（obj） *" name="quantity" type="number" min={0} step={1} defaultValue={task?.quantity??0} required/>;
+    const basic=<><Field label="資料批次 *" name="batch" defaultValue={task?.batch} required maxLength={100}/>
+      <Field label="Rank *（三位數）" name="rank" defaultValue={task?.rank??'001'} inputMode="numeric" pattern="[0-9]{3}" maxLength={3} required/>{quantity}</>;
+    const assignment=<Select label="指派標註人員" name="annotator_id" value={editor.person??task?.annotator_id??''} items={personOptions(data.people,task?.annotator_id)}/>;
+    const deadline=<Field label="Deadline" name="deadline" type="date" defaultValue={task?.deadline??''} required={stage==='active'}/>;
+    const review=<><Select label="檢查狀態" name="check_status" value={completing?'ITRI檢查':check} onChange={setCheck} items={choices(checks)} disabled={completing}/>
+      {!completing&&check===checks[1]&&<Select label="檢查結果（必填）" name="check_result" value={task?.check_result??''} items={ [['','請選擇'],...choices(results)] } required/>}</>;
+    const completion=<><Field label="完成日期" name="completed_at" type="date" value={completed} onChange={e=>setCompleted(e.target.value)}/>
+      <Field label="總用時間（hr）" name="total_hours" type="number" min={0} step="any" defaultValue={task?.total_hours??''} required={stage==='done'}/></>;
+    const reason=<label className="field full">退回 / 重開原因（選填）<input name="reason" maxLength={200}/></label>;
+    body=editor.full?<><h3 className="form-section">資料識別</h3>{basic}
+      <h3 className="form-section">指派與進度</h3>
+      <Select label="工作狀態" name="status" value={stage} items={statusOptions} onChange={value=>{
+        setStage(value as Status);if(value==='done'&&!completed)setCompleted(today());
+      }}/>{assignment}{deadline}
+      <Field label="開始標註時間" name="started_at" type="datetime-local" defaultValue={localTime(task?.started_at)}/>
+      <h3 className="form-section">檢查</h3>{review}<h3 className="form-section">完成紀錄</h3>{completion}
+      {task&&<div className="field full audit-details">紀錄資訊<small>創建時間：{dateTime(task.created_at)}<br/>最後修改人員：{task.updated_by_name??'—'}<br/>最後修改時間：{dateTime(task.updated_at)}</small></div>}{reason}
+    </>:!task?<>{basic}{assignment}{deadline}</>:<>
+      <div className="field full task-context"><strong>{task.batch} · Rank {task.rank}</strong><small>{statuses[stage]} · {task.quantity} obj · {personName(data.people,task.annotator_id)}</small></div>
+      {stage==='backlog'&&(editor.target?<div className="field full">撤回後將清除指派人員與 Deadline。</div>:<>{assignment}{deadline}</>)}
+      {stage==='active'&&<>{!task.annotator_id&&assignment}{deadline}</>}
+      {stage==='review'&&review}
+      {stage==='done'&&<>{quantity}{completion}</>}
+      {editor.target&&statusOptions.findIndex(([value])=>value===stage)<statusOptions.findIndex(([value])=>value===task.status)&&reason}
+    </>;
+  }
+  return <dialog ref={dialog} id="editor" aria-labelledby="dialog-title" onCancel={event=>{event.preventDefault();if(!saving)onClose();}}>
+    <form onSubmit={submit}><div className="dialog-heading"><h2 id="dialog-title">{title}</h2>
+      <button type="button" className="icon-button" id="close-dialog" aria-label="關閉" onClick={onClose} disabled={saving}/></div>
+      <div className="form-grid" id="form-fields">{body}</div>
+      <p id="form-error" role="alert">{conflict?latest?'資料已更新，請重新開啟最新版本。':'此筆資料已移除。':error}</p>
+      <div className="dialog-footer"><span>變更將同步至工作空間</span><button type="button" className="button" onClick={onClose} disabled={saving}>取消</button>
+        <button type="submit" className="button primary" disabled={saving||!!conflict}>儲存變更</button></div>
+    </form></dialog>;
+}
+

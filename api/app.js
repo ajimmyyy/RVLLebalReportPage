@@ -33,17 +33,28 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
     if(!session||session.until<=Date.now())fail(401,'請登入');
     request.admin=session.admin;request.token=token;
   });
-  const assets = {
-    '/':['../web/index.html','text/html'],
-    '/workspace.js':['../web/workspace.js','application/javascript'],
-    '/app.js':['../demo/app.js','application/javascript'],
-    '/styles.css':['../demo/styles.css','text/css'],
-    '/dark.css':['../demo/dark.css','text/css']
-  };
-  for(const [path,[file,type]] of Object.entries(assets)){
-    app.get(path,{config:{publicAsset:true}},async(_,reply)=>
-      reply.type(type+'; charset=utf-8').send(await readFile(new URL(file,import.meta.url))));
-  }
+  const publicRoute={config:{publicAsset:true}};
+  app.get('/',publicRoute,async(_,reply)=>{
+    try{
+      const html=await readFile(new URL('../web/dist/index.html',import.meta.url));
+      return reply.header('Cache-Control','no-cache').type('text/html; charset=utf-8').send(html);
+    }catch(error){
+      if(error.code==='ENOENT')fail(503,'請先執行 npm run build');
+      throw error;
+    }
+  });
+  app.get('/assets/:file',publicRoute,async(req,reply)=>{
+    const file=req.params.file;
+    if(!/^[a-zA-Z0-9_-]+\.(js|css)$/.test(file))fail(404,'找不到資源');
+    const type=file.endsWith('.css')?'text/css':'application/javascript';
+    try{
+      const content=await readFile(new URL('../web/dist/assets/'+file,import.meta.url));
+      return reply.header('Cache-Control','public, max-age=31536000, immutable').type(type+'; charset=utf-8').send(content);
+    }catch(error){
+      if(error.code==='ENOENT')fail(404,'找不到資源');
+      throw error;
+    }
+  });
   app.get('/login-config',{config:{publicAsset:true}},async()=>({clientId}));
   app.get('/api/health',async()=>{await pool.query('SELECT 1');return {ok:true};});
   app.post('/api/session',async(req,reply)=>{
