@@ -11,7 +11,7 @@ export type Task = Versioned & {
   returned_from_review:boolean;
 };
 export type Person = Versioned & {name:string;student_number:string;email:string;enabled:boolean;is_administrator?:boolean};
-export type Admin = {id:string;display_name:string;email:string};
+export type Admin = {id:string;display_name:string;email:string;temporary?:boolean};
 export type Snapshot = {tasks:Task[]; people:Person[]};
 export type Kind = keyof Snapshot;
 export type EditorState = {kind:'tasks'; row:Task|null; target?:Status; person?:string; check?:string; full?:boolean}

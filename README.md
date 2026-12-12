@@ -14,7 +14,7 @@
 
 ## Docker 部署
 
-依 [Docker 部署指南](docs/docker部署指南.md) 準備 `.env` 和資料庫密碼檔後，在專案根目錄執行 `docker compose up -d --build --wait`。Compose 會初始化資料庫、套用尚未執行的遷移，再啟動網站。
+依 [Docker 部署指南](docs/docker部署指南.md) 準備 `.env`、資料庫密碼和 TLS 憑證後，在專案根目錄執行 `docker compose -f compose.yaml -f compose.lan.yaml up -d --build --wait`。Compose 會初始化資料庫、套用尚未執行的遷移，再啟動網站及有線網路的 HTTPS 入口。
 
 ## 正式前端
 

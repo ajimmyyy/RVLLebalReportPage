@@ -22,13 +22,15 @@ export function useWorkspace(notify:(text:string)=>void){
   const [data,setData]=useState<Snapshot>(empty);
   const [connection,setConnection]=useState('連線中');
   const [saving,setSaving]=useState(false);
+  const [sessionAttempt,setSessionAttempt]=useState(0);
   const [connectionAttempt,setConnectionAttempt]=useState(0);
   const online=useRef(false), busy=useRef(false), epoch=useRef(0);
   const reload=useRef<()=>void>(()=>{});
   const retries=useRef(new Map<string,string>());
-  const clear=useCallback(()=>{
+  const clear=useCallback((reconnect=false)=>{
     epoch.current++;online.current=false;retries.current.clear();
-    setAdmin(null);setLoaded(false);setData(empty());setConnection('尚未登入');
+    setAdmin(null);setLoaded(false);setData(empty());setConnection(reconnect?'連線中':'尚未登入');
+    if(reconnect)setSessionAttempt(attempt=>attempt+1);
   },[]);
   useEffect(()=>{
     let mounted=true;
@@ -38,7 +40,7 @@ export function useWorkspace(notify:(text:string)=>void){
       if(error.status!==401)notify('無法連到工作空間，請重新整理頁面。');
     });
     return ()=>{mounted=false;};
-  },[notify]);
+  },[notify,sessionAttempt]);
   useEffect(()=>{
     if(!admin)return;
     const stream=new EventSource('/api/events');
@@ -63,7 +65,7 @@ export function useWorkspace(notify:(text:string)=>void){
       }catch(error){
         if(closed)return;
         online.current=false;
-        if(error instanceof ApiError&&error.status===401)clear();
+        if(error instanceof ApiError&&error.status===401)clear(admin?.temporary);
         else{setConnection('同步中斷 · 重試中');retry=window.setTimeout(refresh,3000);}
       }finally{running=false;}
     }
@@ -113,7 +115,7 @@ export function useWorkspace(notify:(text:string)=>void){
     }catch(error){
       if(epoch.current===activeEpoch && error instanceof ApiError){
         retries.current.delete(signature);
-        if(error.status===401)clear();
+        if(error.status===401)clear(admin?.temporary);
         if(error.status===409)reload.current();
       }
       throw error;

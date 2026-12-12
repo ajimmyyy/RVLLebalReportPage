@@ -1,0 +1,28 @@
+server {
+    listen 443 ssl;
+    server_name ${RVL_SITE_HOST};
+    ssl_certificate     /etc/nginx/tls/label-fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/label-key.pem;
+
+    allow ${RVL_CLIENT_CIDR};
+    deny all;
+
+    add_header Cross-Origin-Opener-Policy same-origin-allow-popups always;
+
+    location / {
+        proxy_pass http://app:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location = /api/events {
+        proxy_pass http://app:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 75s;
+    }
+}

@@ -51,8 +51,9 @@ services:
       PGDATABASE: rvl_label
       PGUSER: rvl_app
       PGPASSWORD_FILE: /run/secrets/app-db-password
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID}
-      ADMIN_EMAILS: ${ADMIN_EMAILS:?Set ADMIN_EMAILS}
+      GOOGLE_LOGIN_REQUIRED: "${GOOGLE_LOGIN_REQUIRED:-true}"
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       COOKIE_SECURE: "${COOKIE_SECURE:-true}"
     secrets:
       - app-db-password

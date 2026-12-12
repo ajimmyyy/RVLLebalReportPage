@@ -79,8 +79,8 @@ function App(){
     <main><header className="topbar"><div>工作空間 <span>/</span> <strong>{labels[page]}</strong></div>
       <div className="topbar-right"><span className="local-status" role="status">{workspace.connection}</span><span id="today">{date}</span>
         <span id="identity">{admin?.display_name}</span>
-        <div className="account-action">{admin?<button id="logout" className="button" onClick={()=>{void workspace.logout().then(()=>setEditor(null)).catch(error=>notify(message(error)));}}>登出</button>
-          :<Login login={workspace.login} notify={notify}/>}</div>
+        <div className="account-action">{admin&&!admin.temporary&&<button id="logout" className="button" onClick={()=>{void workspace.logout().then(()=>setEditor(null)).catch(error=>notify(message(error)));}}>登出</button>}
+          {!admin&&workspace.connection==='尚未登入'&&<Login login={workspace.login} notify={notify}/>}</div>
       </div></header>
       {admin&&loaded&&<div className="content" id="workspace">
         <section className="page-heading"><h1>{labels[page]}</h1><button className="button primary" id="create" onClick={create}>{page==='people'?'＋ 新增人員':'＋ 新增資料'}</button></section>

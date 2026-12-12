@@ -1,0 +1,36 @@
+services:
+  app:
+    ports: !reset []
+
+  proxy:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    environment:
+      NGINX_ENVSUBST_FILTER: "^RVL_"
+      RVL_SITE_HOST: ${RVL_SITE_HOST:?Set RVL_SITE_HOST}
+      RVL_CLIENT_CIDR: ${RVL_CLIENT_CIDR:?Set RVL_CLIENT_CIDR}
+    ports:
+      - "${RVL_LAN_IP:?Set RVL_LAN_IP}:${RVL_HTTPS_PORT:-443}:443"
+    volumes:
+      - type: bind
+        source: ./docker/nginx.conf.template
+        target: /etc/nginx/templates/default.conf.template
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RVL_TLS_CERT:?Set RVL_TLS_CERT}
+        target: /etc/nginx/tls/label-fullchain.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RVL_TLS_KEY:?Set RVL_TLS_KEY}
+        target: /etc/nginx/tls/label-key.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      app:
+        condition: service_healthy
+        restart: true

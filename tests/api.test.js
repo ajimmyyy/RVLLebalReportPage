@@ -132,4 +132,27 @@ test('HTTP API against isolated PostgreSQL schema',async t=>{
     await expect(204,'DELETE','session',undefined,c);
     await expect(401,'GET','session',null,c);
   }finally{for(const controller of aborters)controller.abort();}
+
+  await t.test('temporary access creates a session and records the actor',async t=>{
+    const temporaryApp=createApp({pool,adminEmails:new Set(emails),secureCookie:false,loginRequired:false});
+    t.after(()=>temporaryApp.close());
+
+    const session=await temporaryApp.inject('/api/session');
+    assert.equal(session.statusCode,200);
+    assert.equal(session.headers['cache-control'],'no-store');
+    const actor=session.json();
+    assert.equal(actor.temporary,true);
+    const cookie=session.headers['set-cookie'].split(';')[0];
+    const anotherSession=await temporaryApp.inject('/api/session');
+    assert.equal(anotherSession.json().id,actor.id);
+    assert.notEqual(anotherSession.headers['set-cookie'].split(';')[0],cookie);
+    assert.equal((await temporaryApp.inject('/api/tasks')).statusCode,401);
+
+    const created=await temporaryApp.inject({method:'POST',url:'/api/tasks',headers:{cookie},payload:{batch:'免登入測試',rank:'001',quantity:1}});
+    assert.equal(created.statusCode,201);
+    const task=created.json();
+    const history=await temporaryApp.inject({url:`/api/tasks/${task.id}/history`,headers:{cookie}});
+    assert.equal(history.json()[0].actor_id,actor.id);
+    assert.equal((await call('GET','session',null,cookie)).status,401);
+  });
 });

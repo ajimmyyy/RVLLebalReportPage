@@ -3,12 +3,27 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { mutate, fail } from './store.js';
 
-export function createApp({pool, verify, adminEmails, secureCookie=true, clientId=''}) {
+export function createApp({pool, verify, adminEmails, secureCookie=true, clientId='', loginRequired=true}) {
   const app=Fastify({bodyLimit:65536});
   const sessions=new Map();
   const streams=new Map();
   const ttl=8*3600*1000;
   const cookie=(value,seconds)=>'rvl_session='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+seconds+(secureCookie?'; Secure':'');
+  let temporaryAdmin;
+  if(!loginRequired)app.addHook('onReady',async()=>{
+    const {rows:[admin]}=await pool.query(`
+      INSERT INTO administrators(google_sub,display_name,email)
+      VALUES ('rvl:temporary-access','免登入使用者','temporary-access@example.invalid')
+      ON CONFLICT (google_sub) DO UPDATE SET display_name=excluded.display_name,email=excluded.email
+      RETURNING id,display_name,email
+    `);
+    temporaryAdmin={...admin,temporary:true};
+  });
+  function startSession(admin,reply){
+    const token=randomBytes(32).toString('hex');
+    sessions.set(token,{admin,until:Date.now()+ttl});
+    return reply.header('set-cookie',cookie(token,ttl/1000)).send(admin);
+  }
   function closeSession(token){
     sessions.delete(token);
     for(const [stream,owner] of streams) if(owner===token) stream.end();
@@ -28,10 +43,14 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
   app.addHook('preHandler',async (request,reply)=>{
     if(request.routeOptions.config.publicAsset)return;
     reply.header('Cache-Control','no-store');
-    if(request.url.split('?')[0]==='/api/health'||(request.method==='POST'&&request.url==='/api/session'))return;
+    const path=request.url.split('?')[0];
+    if(path==='/api/health'||(request.method==='POST'&&path==='/api/session'))return;
     const token=request.headers.cookie?.match(/(?:^|;\s*)rvl_session=([a-f0-9]+)/)?.[1];
     const session=sessions.get(token);
-    if(!session||session.until<=Date.now())fail(401,'請登入');
+    if(!session||session.until<=Date.now()){
+      if(temporaryAdmin&&request.method==='GET'&&path==='/api/session')return;
+      fail(401,'請登入');
+    }
     request.admin=session.admin;request.token=token;
   });
   const publicRoute={config:{publicAsset:true}};
@@ -59,15 +78,14 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
   app.get('/login-config',{config:{publicAsset:true}},async()=>({clientId}));
   app.get('/api/health',async()=>{await pool.query('SELECT 1');return {ok:true};});
   app.post('/api/session',async(req,reply)=>{
+    if(temporaryAdmin)fail(403,'Google 登入目前已停用');
     if(typeof req.body?.credential!=='string')fail(400,'缺少 Google 憑證');
     const profile=await verify(req.body.credential);
     if(!profile?.email_verified||!profile.sub||!adminEmails.has(profile.email?.toLowerCase()))fail(403,'無管理員資格');
     const {rows:[admin]}=await pool.query('INSERT INTO administrators(google_sub,display_name,email) VALUES($1,$2,$3) ON CONFLICT (google_sub) DO UPDATE SET display_name=excluded.display_name,email=excluded.email RETURNING id,display_name,email',[profile.sub,profile.name||profile.email,profile.email]);
-    const token=randomBytes(32).toString('hex');
-    sessions.set(token,{admin,until:Date.now()+ttl});
-    return reply.header('set-cookie',cookie(token,ttl/1000)).send(admin);
+    return startSession(admin,reply);
   });
-  app.get('/api/session',async req=>req.admin);
+  app.get('/api/session',async(req,reply)=>req.admin??startSession(temporaryAdmin,reply));
   app.delete('/api/session',async(req,reply)=>{closeSession(req.token);return reply.header('set-cookie',cookie('',0)).code(204).send();});
   app.get('/api/events',async(req,reply)=>{
     reply.hijack();
