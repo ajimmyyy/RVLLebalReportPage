@@ -6,7 +6,7 @@
 
 ## 本機啟動
 
-本機配置檔位於 %LOCALAPPDATA%\RVLLabel\settings.json，亦可用 RVL_CONFIG_PATH 指向部署主機上的私有檔案。JSON 欄位包括 googleClientId、adminEmails（陣列）及 database（host、port、database、user、password）。請將實際配置檔保存在儲存庫之外。環境變數可覆寫對應設定。於專案根目錄執行。首次安裝套件使用 `npm ci`。空資料庫須依序套用 `db/001_initial.sql` 至 `db/007_start_date.sql`。既有資料庫只需依序套用尚未執行的遷移。
+本機配置檔位於 %LOCALAPPDATA%\RVLLabel\settings.json，亦可用 RVL_CONFIG_PATH 指向部署主機上的私有檔案。JSON 欄位包括 googleClientId、adminEmails（陣列）及 database（host、port、database、user、password）。請將實際配置檔保存在儲存庫之外。環境變數可覆寫對應設定。於專案根目錄執行。首次安裝套件使用 `npm ci`。空資料庫須依序套用 `db/001_initial.sql` 至 `db/009_time_entries.sql`。既有資料庫只需依序套用尚未執行的遷移。
 
 ```powershell
 & .local-db/node-v22.22.0-win-x64/node.exe api/server.js

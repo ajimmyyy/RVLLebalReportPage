@@ -8,19 +8,39 @@ export function fail(statusCode, message, details = {}) {
   throw Object.assign(new Error(message), {statusCode, details});
 }
 
-const taskFields = new Set('batch rank quantity annotator_id deadline started_at completed_at check_status check_result total_hours'.split(' '));
+const timeEntryFields = new Set(['review_time_entries','total_time_entries']);
+const taskFields = new Set([
+  ...'batch rank quantity annotator_id deadline started_at completed_at check_status check_result total_hours review_hours'.split(' '),
+  ...timeEntryFields,
+]);
 const personFields = new Set(['name','student_number','email','enabled']);
 const moves = { backlog:['active'], active:['review','backlog'], review:['done','active'], done:['review'] };
 const todayInTaipei = () => new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+
+function validTimeEntries(value) {
+  if(!Array.isArray(value))return false;
+  const ids=new Set();
+  let total=0;
+  const validPart=part=>typeof part==='string'&&/^\d*$/.test(part)&&Number.isSafeInteger(Number(part));
+  for(const row of value){
+    if(!row||!Number.isSafeInteger(row.id)||row.id<0||ids.has(row.id)||
+      !validPart(row.hours)||!validPart(row.minutes)||Number(row.minutes)>59)return false;
+    ids.add(row.id);
+    total+=Number(row.hours)*60+Number(row.minutes);
+  }
+  return Number.isSafeInteger(total);
+}
 
 function validate(fields, task) {
   if (fields.deadline != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.deadline)) fail(422,'Deadline 請填 YYYY-MM-DD 日期');
   if (fields.started_at != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.started_at)) fail(422,'開始標註日期請填 YYYY-MM-DD');
   if (fields.completed_at != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.completed_at)) fail(422,'完成日期請填 YYYY-MM-DD');
   for (const [key, value] of Object.entries(fields)) {
-    if (['quantity','total_hours'].includes(key)) {
+    if (['quantity','total_hours','review_hours'].includes(key)) {
       if (value === null && key !== 'quantity') continue;
       if (!Number.isFinite(value) || value < 0 || (key === 'quantity' && !Number.isInteger(value))) fail(422,'數量或工時無效');
+    } else if(timeEntryFields.has(key)){
+      if(!validTimeEntries(value))fail(422,'時間計算機明細無效');
     } else if (key==='enabled') {
       if (typeof value !== 'boolean') fail(422,'旗標須為布林值');
     } else if (key === 'annotator_id') {
@@ -67,12 +87,17 @@ export async function mutate(pool, table, id, transition, body, actor, key, admi
         if(!moves[from].includes(status)) fail(422,'無效的狀態轉換');
         to=status;
       } else if(from==='backlog' && fields.annotator_id) to='active';
+      if(('review_hours' in fields||'review_time_entries' in fields)&&to!=='review') fail(422,'僅檢查中的工作可修改階段用時');
       if(to!==from) fields.status=to;
       if(fields.check_status && fields.check_status!=='完成檢查')fields.check_result=null;
       if(to==='active' && !(fields.started_at??previous?.started_at)) fields.started_at=todayInTaipei();
       if(to==='backlog' && from==='active') Object.assign(fields,{annotator_id:null,deadline:null});
       if(to==='review' && from==='active') Object.assign(fields,{check_status:'未檢查',check_result:null});
       if(to==='done' && from!=='done'){
+        if(!('total_hours' in fields)&&previous.review_hours!=null)fields.total_hours=previous.review_hours;
+        if(!('total_time_entries' in fields)&&(previous.review_hours!=null||previous.review_time_entries.length)){
+          fields.total_time_entries=previous.review_time_entries;
+        }
         fields.completed_at??=todayInTaipei();
         Object.assign(fields,{check_status:'ITRI檢查',check_result:null});
       }
@@ -83,7 +108,7 @@ export async function mutate(pool, table, id, transition, body, actor, key, admi
         if(adminEmails.has(result.rows[0].email.trim().toLowerCase())) fail(422,'管理員登入帳號不能接受標註指派');
       }
     }
-    const names=Object.keys(fields), values=Object.values(fields);
+    const names=Object.keys(fields), values=names.map(key=>timeEntryFields.has(key)?JSON.stringify(fields[key]):fields[key]);
     if(!names.length) fail(422,'缺少必填欄位');
     const params=names.map((_,i)=>'$'+(i+1));
     const sql=id?'UPDATE '+table+' SET '+names.map((k,i)=>k+'='+params[i]).join(',')+' WHERE id=$'+(values.length+1):

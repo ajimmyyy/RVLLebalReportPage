@@ -1,26 +1,35 @@
 import {useId,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {durationLabel} from './model';
+import type {TimeEntry} from './model';
 
-type DurationRow = {id:number;hours:string;minutes:string};
-const emptyRow = (id:number):DurationRow => ({id,hours:'',minutes:''});
+const emptyRow = (id:number):TimeEntry => ({id,hours:'',minutes:''});
+const emptyRows=[emptyRow(0),emptyRow(1)];
 
 function validPart(value:string){
   return /^\d*$/.test(value)&&Number.isSafeInteger(Number(value));
 }
 
-export function TimeCalculator({onApply}:{onApply?:(minutes:number)=>void}){
+const sumMinutes=(rows:TimeEntry[])=>rows.reduce((sum,row)=>sum+Number(row.hours)*60+Number(row.minutes),0);
+export function timeEntriesError(rows:TimeEntry[]){
+  if(rows.some(row=>!validPart(row.hours)||!validPart(row.minutes)||Number(row.minutes)>59))return '請輸入非負整數，分鐘須為 0 到 59。';
+  return Number.isSafeInteger(sumMinutes(rows))?'':'合計時間超出可計算範圍。';
+}
+
+export function TimeCalculator({onApply,applyLabel='帶入總用時間',entries,onEntriesChange}:{
+  onApply?:(minutes:number)=>void;applyLabel?:string;entries?:TimeEntry[];onEntriesChange?:(entries:TimeEntry[])=>void;
+}){
   const dialog=useRef<HTMLDialogElement>(null);
   const id=useId();
-  const nextRowId=useRef(2);
-  const [rows,setRows]=useState(()=>[emptyRow(0),emptyRow(1)]);
+  const [localRows,setLocalRows]=useState(emptyRows);
+  const rows=entries?(entries.length?entries:emptyRows):localRows;
+  const setRows=onEntriesChange??setLocalRows;
   const hasValues=rows.some(row=>row.hours!==''||row.minutes!=='');
-  const invalid=rows.some(row=>!validPart(row.hours)||!validPart(row.minutes)||Number(row.minutes)>59);
-  const total=rows.reduce((sum,row)=>sum+Number(row.hours)*60+Number(row.minutes),0);
-  const error=invalid?'請輸入非負整數，分鐘須為 0 到 59。':!Number.isSafeInteger(total)?'合計時間超出可計算範圍。':'';
+  const total=sumMinutes(rows);
+  const error=timeEntriesError(rows);
 
-  function update(id:number,field:'hours'|'minutes',value:string){
-    setRows(current=>current.map(row=>row.id===id?{...row,[field]:value}:row));
+  function update(rowId:number,field:'hours'|'minutes',value:string){
+    setRows(rows.map(row=>row.id===rowId?{...row,[field]:value}:row));
   }
 
   return <>
@@ -40,12 +49,12 @@ export function TimeCalculator({onApply}:{onApply?:(minutes:number)=>void}){
               onChange={event=>update(row.id,'minutes',event.target.value)}/></label>
           </div>
           <button type="button" className="button" aria-label={`刪除第 ${index+1} 筆`} disabled={rows.length===1}
-            onClick={()=>setRows(current=>current.filter(entry=>entry.id!==row.id))}>刪除</button>
+            onClick={()=>setRows(rows.filter(entry=>entry.id!==row.id))}>刪除</button>
         </fieldset>)}
       </div>
       <button type="button" className="button" onClick={()=>{
-        const row=emptyRow(nextRowId.current++);
-        setRows(current=>[...current,row]);
+        const nextId=rows.reduce((max,row)=>Math.max(max,row.id),-1)+1;
+        setRows([...rows,emptyRow(nextId)]);
       }}>＋ 新增一筆</button>
       <output className="time-result">
         <small>合計</small>
@@ -54,7 +63,7 @@ export function TimeCalculator({onApply}:{onApply?:(minutes:number)=>void}){
       {onApply&&<button type="button" className="button primary" disabled={!hasValues||!!error} onClick={()=>{
         onApply(total);
         dialog.current?.close();
-      }}>帶入總用時間</button>}
+      }}>{applyLabel}</button>}
     </dialog>,document.body)}
   </>;
 }

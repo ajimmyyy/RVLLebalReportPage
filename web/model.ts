@@ -4,11 +4,14 @@ export const moves: Record<Status, Status[]> = {backlog:['active'],active:['back
 export const checks = ['未檢查','完成檢查','ITRI檢查'];
 export const results = ['通過','輕','中','重'];
 type Versioned = {id:string; version:string; created_at:string; updated_at:string; updated_by_name?:string};
+export type TimeEntry = {id:number;hours:string;minutes:string};
 export type Task = Versioned & {
   batch:string; rank:string; quantity:number; status:Status; annotator_id:string|null;
   started_at:string|null; deadline:string|null; completed_at:string|null;
-  total_hours:string|null; check_status:string; check_result:string|null;
+  total_hours:string|null; review_hours:string|null; check_status:string; check_result:string|null;
+  total_time_entries:TimeEntry[]; review_time_entries:TimeEntry[];
   returned_from_review:boolean;
+  returned_on:string|null;
 };
 export type Person = Versioned & {name:string;student_number:string;email:string;enabled:boolean;is_administrator?:boolean};
 export type Admin = {id:string;display_name:string;email:string;temporary?:boolean};
@@ -17,6 +20,13 @@ export type Kind = keyof Snapshot;
 export type EditorState = {kind:'tasks'; row:Task|null; target?:Status; person?:string; check?:string; full?:boolean}
   | {kind:'people'; row:Person|null};
 export const today = () => new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+export function weekOf(date:string){
+  const monday=new Date(date+'T00:00:00Z');
+  monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+  const sunday=new Date(monday);
+  sunday.setUTCDate(sunday.getUTCDate()+6);
+  return {start:monday.toISOString().slice(0,10),end:sunday.toISOString().slice(0,10)};
+}
 export const format = (n:number) => n.toLocaleString('zh-TW',{maximumFractionDigits:2});
 export const splitDuration = (minutes:number) => ({hours:Math.floor(minutes/60),minutes:minutes%60});
 export const durationLabel = (totalMinutes:number) => {

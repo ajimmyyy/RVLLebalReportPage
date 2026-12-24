@@ -38,7 +38,9 @@ export function Board({data,tasks,counts,overall,members,edit,change}:{data:Snap
           <div className="card-top"><h3>{task.batch}</h3><span className="rank">Rank {task.rank}</span><button type="button" className="card-menu" aria-label={'編輯 '+task.batch} onClick={open}>···</button></div>
           <div className="card-meta">
             <span className="card-quantity">{format(task.quantity)} obj</span>
-            {status==='active'&&task.returned_from_review&&<span className="card-returned">退回</span>}
+            {(status==='active'||status==='review')&&task.returned_from_review&&<span className="card-returned">
+              退回{task.returned_on&&<> <time dateTime={task.returned_on}>{task.returned_on}</time></>}
+            </span>}
           </div>
           {status==='backlog'?<label className="inline-label">指派標註人員<PersonSelect people={data.people} counts={counts} className="card-select" value="" onChange={event=>{
             if(event.target.value)edit({kind:'tasks',row:task,target:'active',person:event.target.value});

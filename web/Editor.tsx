@@ -1,14 +1,19 @@
 import {useEffect,useRef,useState} from 'react';
 import type {FormEvent,InputHTMLAttributes,ReactNode} from 'react';
 import {checks,dateTime,moves,personName,results,splitDuration,statuses,today} from './model';
-import type {AssignmentCounts,EditorState,Snapshot,Status} from './model';
+import type {AssignmentCounts,EditorState,Snapshot,Status,TimeEntry} from './model';
 import {message} from './data';
 import {PersonSelect} from './PersonSelect';
-import {TimeCalculator} from './TimeCalculator';
+import {TimeCalculator,timeEntriesError} from './TimeCalculator';
 
 type Option=[string,string];
 export const statusOptions=Object.entries(statuses) as Option[];
 const choices=(values:string[]):Option[]=>values.map(value=>[value,value]);
+function durationParts(value?:string|null){
+  if(value==null)return {hours:'',minutes:''};
+  const {hours,minutes}=splitDuration(Math.round(Number(value)*60));
+  return {hours:String(hours),minutes:String(minutes)};
+}
 export function Options({items}:{items:Option[]}){
   return <>{items.map(([value,label])=><option key={value} value={value}>{label}</option>)}</>;
 }
@@ -31,13 +36,18 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
   const [stage,setStage]=useState<Status>(editor.kind==='tasks'?(editor.target??task?.status??'backlog'):'backlog');
   const [check,setCheck]=useState(editor.kind==='tasks'?(editor.check??task?.check_status??checks[0]):checks[0]);
   const [completed,setCompleted]=useState(task?.completed_at??(stage==='done'?today():''));
-  const [duration,setDuration]=useState(()=>{
-    if(task?.total_hours==null)return {hours:'',minutes:''};
-    const {hours,minutes}=splitDuration(Math.round(Number(task.total_hours)*60));
-    return {hours:String(hours),minutes:String(minutes)};
-  });
-  const [durationEdited,setDurationEdited]=useState(false);
+  const [durationDraft,setDuration]=useState<ReturnType<typeof durationParts>|null>(null);
+  const initialReviewDuration=durationParts(task?.review_hours);
+  const [reviewDuration,setReviewDuration]=useState(initialReviewDuration);
+  const [reviewEntriesDraft,setReviewEntries]=useState<TimeEntry[]|null>(null);
+  const [totalEntriesDraft,setTotalEntries]=useState<TimeEntry[]|null>(null);
   const completing=stage==='done'&&task?.status!=='done';
+  const inheritsReview=completing&&task?.status==='review';
+  const reviewIsBlank=reviewDuration.hours===''&&reviewDuration.minutes==='';
+  const reviewDurationChanged=reviewDuration.hours!==initialReviewDuration.hours||reviewDuration.minutes!==initialReviewDuration.minutes;
+  const reviewEntries=reviewEntriesDraft??task?.review_time_entries??[];
+  const duration=durationDraft??(inheritsReview&&!reviewIsBlank?reviewDuration:durationParts(task?.total_hours));
+  const totalEntries=totalEntriesDraft??(inheritsReview&&(!reviewIsBlank||reviewEntries.length)?reviewEntries:task?.total_time_entries??[]);
   const latest=editor.row&&data[editor.kind].find(entry=>entry.id===editor.row!.id);
   const conflict=editor.row&&(!latest||latest.version!==editor.row.version);
   useEffect(()=>{dialog.current?.showModal();},[]);
@@ -65,10 +75,24 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
       }
       if(values.reason===null)delete values.reason;
       if('quantity' in fields)values.quantity=Number(fields.quantity);
+      if('review_hours' in fields){
+        if(reviewDurationChanged)values.review_hours=reviewIsBlank?null:(Number(reviewDuration.hours)*60+Number(reviewDuration.minutes))/60;
+        if(reviewEntriesDraft)values.review_time_entries=reviewEntries;
+      }
       if('duration_hours' in fields){
         const blank=duration.hours===''&&duration.minutes==='';
         if(blank&&next==='done'){setError('請填寫總用時間。');return;}
-        if(durationEdited)values.total_hours=blank?null:(Number(duration.hours)*60+Number(duration.minutes))/60;
+        if(durationDraft||(inheritsReview&&reviewDurationChanged)){
+          values.total_hours=blank?null:(Number(duration.hours)*60+Number(duration.minutes))/60;
+        }
+        if(totalEntriesDraft||(inheritsReview&&(reviewEntriesDraft||reviewDurationChanged)))values.total_time_entries=totalEntries;
+      }
+      for(const key of ['review_time_entries','total_time_entries']){
+        if(key in values){
+          const invalid=timeEntriesError(values[key] as TimeEntry[]);
+          const label=key==='review_time_entries'?'階段用時':'總用時間';
+          if(invalid){setError(`${label}的時間計算機：${invalid}`);return;}
+        }
       }
       if(check!==checks[1] && 'check_status' in values)values.check_result=null;
       if(completing){delete values.check_status;delete values.check_result;values.completed_at=completed||today();}
@@ -77,7 +101,9 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
     if(editor.row){
       const previous=editor.row as unknown as Record<string,unknown>;
       for(const key of Object.keys(values)){
-        if(values[key]===previous[key]||(key==='total_hours'&&values[key]!=null&&previous[key]!=null&&Number(values[key])===Number(previous[key])))delete values[key];
+        if(inheritsReview&&(key==='total_hours'||key==='total_time_entries'))continue;
+        if(values[key]===previous[key]||(key==='total_hours'&&values[key]!=null&&previous[key]!=null&&Number(values[key])===Number(previous[key]))
+          ||(key.endsWith('_time_entries')&&JSON.stringify(values[key])===JSON.stringify(previous[key])))delete values[key];
       }
       if(!Object.keys(values).length){onClose();return;}
       values.version=editor.row.version;
@@ -105,22 +131,39 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
     const deadline=<Field label="Deadline" name="deadline" type="date" defaultValue={task?.deadline??''} required={stage==='active'}/>;
     const review=<><Select label="檢查狀態" name="check_status" value={completing?'ITRI檢查':check} onChange={setCheck} items={choices(checks)} disabled={completing}/>
       {!completing&&check===checks[1]&&<Select label="檢查結果（必填）" name="check_result" value={task?.check_result??''} items={ [['','請選擇'],...choices(results)] } required/>}</>;
+    const stageDuration=<div className="duration-field field full">
+      <fieldset>
+        <legend>階段用時（選填）</legend>
+        <div className="time-inputs">
+          <Field label="小時" name="review_hours" type="number" min={0} step={1} value={reviewDuration.hours} onChange={event=>{
+            setReviewDuration({...reviewDuration,hours:event.target.value});
+          }}/>
+          <Field label="分鐘" name="review_minutes" type="number" min={0} max={59} step={1} value={reviewDuration.minutes} onChange={event=>{
+            setReviewDuration({...reviewDuration,minutes:event.target.value});
+          }}/>
+        </div>
+      </fieldset>
+      <TimeCalculator entries={reviewEntries} onEntriesChange={setReviewEntries} applyLabel="帶入階段用時" onApply={total=>{
+        const {hours,minutes}=splitDuration(total);
+        setReviewDuration({hours:String(hours),minutes:String(minutes)});
+      }}/>
+    </div>;
     const completion=<><Field label="完成日期" name="completed_at" type="date" value={completed} onChange={e=>setCompleted(e.target.value)}/>
       <div className="duration-field field full">
         <fieldset>
           <legend>總用時間{stage==='done'?' *':''}</legend>
           <div className="time-inputs">
             <Field label="小時" name="duration_hours" type="number" min={0} step={1} value={duration.hours} onChange={event=>{
-              setDuration({...duration,hours:event.target.value});setDurationEdited(true);
+              setDuration({...duration,hours:event.target.value});
             }}/>
             <Field label="分鐘" name="duration_minutes" type="number" min={0} max={59} step={1} value={duration.minutes} onChange={event=>{
-              setDuration({...duration,minutes:event.target.value});setDurationEdited(true);
+              setDuration({...duration,minutes:event.target.value});
             }}/>
           </div>
         </fieldset>
-        <TimeCalculator onApply={total=>{
+        <TimeCalculator entries={totalEntries} onEntriesChange={setTotalEntries} onApply={total=>{
           const {hours,minutes}=splitDuration(total);
-          setDuration({hours:String(hours),minutes:String(minutes)});setDurationEdited(true);
+          setDuration({hours:String(hours),minutes:String(minutes)});
         }}/>
       </div></>;
     const reason=<label className="field full">退回 / 重開原因（選填）<input name="reason" maxLength={200}/></label>;
@@ -130,13 +173,14 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
         setStage(value as Status);if(value==='done'&&!completed)setCompleted(today());
       }}/>{assignment}{deadline}
       <Field label="開始標註日期" name="started_at" type="date" defaultValue={task?.started_at??''}/>
-      <h3 className="form-section">檢查</h3>{review}<h3 className="form-section">完成紀錄</h3>{completion}
+      <h3 className="form-section">檢查</h3>{review}{stage==='review'&&stageDuration}
+      <h3 className="form-section">完成紀錄</h3>{completion}
       {task&&<div className="field full audit-details">紀錄資訊<small>創建時間：{dateTime(task.created_at)}<br/>最後修改人員：{task.updated_by_name??'—'}<br/>最後修改時間：{dateTime(task.updated_at)}</small></div>}{reason}
     </>:!task?<>{basic}{assignment}{deadline}</>:<>
       <div className="field full task-context"><strong>{task.batch} · Rank {task.rank}</strong><small>{statuses[stage]} · {task.quantity} obj · {personName(data.people,task.annotator_id)}</small></div>
       {stage==='backlog'&&(editor.target?<div className="field full">撤回後將清除指派人員與 Deadline。</div>:<>{assignment}{deadline}</>)}
       {stage==='active'&&<>{!task.annotator_id&&assignment}{deadline}</>}
-      {stage==='review'&&review}
+      {stage==='review'&&<>{review}{quantity}{stageDuration}</>}
       {stage==='done'&&<>{quantity}{completion}</>}
       {editor.target&&statusOptions.findIndex(([value])=>value===stage)<statusOptions.findIndex(([value])=>value===task.status)&&reason}
     </>;

@@ -6,6 +6,8 @@ import {DataList,PeopleList} from './Lists';
 import {Editor,Options,statusOptions} from './Editor';
 import {PersonSelect} from './PersonSelect';
 import {TimeCalculator} from './TimeCalculator';
+import {WeeklyAssignments} from './WeeklyAssignments';
+import {WeeklyEfficiency} from './WeeklyEfficiency';
 import {googleButton,message,useWorkspace} from './data';
 import {assignmentCounts,format,overdue,personName,productivity,rateLabel,today} from './model';
 import type {EditorState,Kind,Status,Task} from './model';
@@ -87,6 +89,7 @@ function App(){
       </div></header>
       {admin&&loaded&&<div className="content" id="workspace">
         <section className="page-heading"><h1>{labels[page]}</h1><div className="page-actions">
+          {page==='board'&&<><WeeklyAssignments data={data} date={date}/><WeeklyEfficiency data={data} date={date}/></>}
           <TimeCalculator/>
           <button className="button primary" id="create" onClick={create}>{page==='people'?'＋ 新增人員':'＋ 新增資料'}</button>
         </div></section>
