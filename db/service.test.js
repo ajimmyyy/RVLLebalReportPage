@@ -23,7 +23,7 @@ function fixture(){
  return {call,user,db};
 }
 test('access, account pinning, cross-origin and audit privacy',async()=>{
- const {call,user}=fixture();
+ const {call,user,db}=fixture();
  for(const path of ['tasks','annotators','audit','session']){
   assert.equal((await call(path,'GET',undefined,null)).status,401);
   assert.equal((await call(path,'GET',undefined,{...user,email:'x@example.org'})).status,403);
@@ -31,7 +31,11 @@ test('access, account pinning, cross-origin and audit privacy',async()=>{
  assert.equal((await call('session')).status,200);
  assert.equal((await call('tasks','GET',undefined,{...user,userId:'new'})).status,403);
  assert.equal((await call('tasks','POST',{},user,'https://other.invalid')).status,403);
- assert.doesNotMatch(await (await call('audit')).text(),/@|unique/);
+ assert.equal((await call('audit')).status,404);
+ const logs=db.prepare('SELECT * FROM audit').all();
+ assert.ok(logs.some(row=>row.code===403));
+ assert.doesNotMatch(JSON.stringify(logs),/@|unique/);
+ db.close();
 });
 test('workflow, retries, version conflicts, payroll rollback and reversal',async()=>{
  const {call,db}=fixture();
@@ -48,6 +52,6 @@ test('workflow, retries, version conflicts, payroll rollback and reversal',async
  assert.equal((await call('payroll','POST',pay)).status,200);
  assert.equal((await call('tasks/2','DELETE',{version:'4'})).status,409);
  assert.equal((await call('payroll','POST',{action:'reverse',items:[{id:'2',version:'4'}]})).status,200);
- assert.doesNotMatch(await (await call('audit')).text(),/S12345|321\.45|person@/);
+ assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM audit').all()),/S12345|321\.45|person@/);
  db.close();
 });

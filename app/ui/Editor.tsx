@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import type {FormEvent,InputHTMLAttributes,ReactNode} from 'react';
-import {checks,dateTime,moves,personName,results,splitDuration,statuses,today} from './model';
+import {checks,moves,personName,results,splitDuration,statuses,today} from './model';
 import type {AssignmentCounts,EditorState,Snapshot,Status,TimeEntry} from './model';
 import {message} from './data';
 import {PersonSelect} from './PersonSelect';
@@ -175,7 +175,7 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
       <Field label="開始標註日期" name="started_at" type="date" defaultValue={task?.started_at??''}/>
       <h3 className="form-section">檢查</h3>{review}{stage==='review'&&stageDuration}
       <h3 className="form-section">完成紀錄</h3>{completion}
-      {task&&<div className="field full audit-details">紀錄資訊<small>創建時間：{dateTime(task.created_at)}<br/>最後修改人員：{task.updated_by_name??'—'}<br/>最後修改時間：{dateTime(task.updated_at)}</small></div>}{reason}
+      {reason}
     </>:!task?<>{basic}{assignment}{deadline}</>:<>
       <div className="field full task-context"><strong>{task.batch} · Rank {task.rank}</strong><small>{statuses[stage]} · {task.quantity} obj · {personName(data.people,task.annotator_id)}</small></div>
       {stage==='backlog'&&(editor.target?<div className="field full">撤回後將清除指派人員與 Deadline。</div>:<>{assignment}{deadline}</>)}

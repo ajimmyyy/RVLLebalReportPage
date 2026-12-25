@@ -1,6 +1,5 @@
 'use client';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {Audit} from './Audit';
 import {Payroll} from './Payroll';
 import {Board} from './Board';
 import {Calendar} from './Calendar';
@@ -16,7 +15,7 @@ import type {EditorState,Kind,Status,Task} from './model';
 
 
 
-const labels={board:'工作看板',data:'資料管理',people:'標註人員',calendar:'工作日曆',audit:'稽核紀錄',payroll:'薪資核銷'};
+const labels={board:'工作看板',data:'資料管理',people:'標註人員',calendar:'工作日曆',payroll:'薪資核銷'};
 type Page=keyof typeof labels;
 const currentPage=():Page=>{
   if(typeof window==='undefined')return 'board';
@@ -83,7 +82,7 @@ export default function App({signIn,signOut}:{signIn:string;signOut:string}){
         <a href="#people" data-page="people" className={page==='people'?'active':undefined}><span className="person-icon" aria-hidden="true"/>標註人員</a>
         <a href="#calendar" data-page="calendar" className={page==='calendar'?'active':undefined}><span className="calendar-icon" aria-hidden="true"/>工作日曆</a>
         <a href="#payroll" data-page="payroll" className={page==='payroll'?'active':undefined}><span aria-hidden="true">＄</span>薪資核銷</a>
-      <a href="#audit" className={page==='audit'?'active':undefined}>稽核紀錄</a></nav>
+      </nav>
     </aside>
     <main><header className="topbar"><div>工作空間 <span>/</span> <strong>{labels[page]}</strong></div>
       <div className="topbar-right"><span className="local-status" role="status">{workspace.connection}</span><span id="today">{date}</span>
@@ -91,7 +90,7 @@ export default function App({signIn,signOut}:{signIn:string;signOut:string}){
         <a className="button" href={signOut} target="_top">登出</a>
       </div></header>
       {admin&&loaded&&<div className="content" id="workspace">
-        {page==='audit'?<Audit/>:page==='payroll'?<Payroll data={data} saving={saving} notify={notify} submit={values=>write('payroll','POST',null,values)}/>:<>
+        {page==='payroll'?<Payroll data={data} saving={saving} notify={notify} submit={values=>write('payroll','POST',null,values)}/>:<>
         <section className="page-heading"><h1>{labels[page]}</h1><div className="page-actions">
           {page==='board'&&<><WeeklyAssignments data={data} date={date}/><WeeklyEfficiency data={data} date={date}/></>}
           <TimeCalculator/>

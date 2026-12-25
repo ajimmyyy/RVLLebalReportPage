@@ -43,7 +43,7 @@ th{background:#2f2f2f;color:#bfbfbf}td{border-color:#3d3d3d;color:#c5c5c5}td str
 .badge.disabled{background:#602f3b;color:#ffdae2}
 .empty-state{color:#bcbcbc}
 .field{color:#c4c4c4}.field small{color:#b5b5b5}.field input,.field select{background:#1b1b1b;border-color:#4f4f4f;color:#e8e8e8}
-.audit-details,.task-context{background:#2f2f2f;border-radius:7px;padding:13px;line-height:1.8}
+.task-context{background:#2f2f2f;border-radius:7px;padding:13px;line-height:1.8}
 .task-context strong{color:#e4e4e4;font-size:13px}.task-context small{display:block}
 .dialog-footer>span{color:#b1b1b1}#form-error{color:#c7c7c7}
 dialog::backdrop{background:#0a0a0abf}.toast{background:#5b5b5b;color:#f6f6f6}

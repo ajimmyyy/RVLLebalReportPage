@@ -27,14 +27,12 @@ export async function handle(req,db,config,user){
     if(path==='/api/session'){
       action='登入驗證';
       data={id:actor,display_name:user.displayName,email};
-    }else if(path==='/api/audit'){
-      action='查看紀錄';
-      data=(await sql('SELECT * FROM audit WHERE at>=? ORDER BY id DESC LIMIT 100',cutoff).all()).results;
     }else if(path==='/api/tasks'||path==='/api/annotators'){
       const people=path.endsWith('annotators');
       action=people?'讀取人員':'讀取工作與核銷';
       data=(await sql('SELECT payload FROM records WHERE key LIKE ? ORDER BY length(key),key',path.slice(5)+'/%').all()).results.map(({payload})=>{
         const row=JSON.parse(payload);
+        delete row.updated_by_name;
         if(people)row.is_administrator=allowed.has(row.email.trim().toLowerCase());
         return row;
       });
