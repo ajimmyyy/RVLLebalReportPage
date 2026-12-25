@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import {Payroll} from './Payroll';
 import {Board} from './Board';
 import {Calendar} from './Calendar';
 import {DataList,PeopleList} from './Lists';
@@ -14,7 +15,7 @@ import type {EditorState,Kind,Status,Task} from './model';
 import './styles.css';
 import './dark.css';
 
-const labels={board:'工作看板',data:'資料管理',people:'標註人員',calendar:'工作日曆'};
+const labels={board:'工作看板',data:'資料管理',people:'標註人員',calendar:'工作日曆',payroll:'薪資核銷'};
 type Page=keyof typeof labels;
 const currentPage=():Page=>{
   const hash=location.hash.slice(1);
@@ -79,6 +80,7 @@ function App(){
         <a href="#data" data-page="data" className={page==='data'?'active':undefined}><span aria-hidden="true">▤</span>資料管理</a>
         <a href="#people" data-page="people" className={page==='people'?'active':undefined}><span className="person-icon" aria-hidden="true"/>標註人員</a>
         <a href="#calendar" data-page="calendar" className={page==='calendar'?'active':undefined}><span className="calendar-icon" aria-hidden="true"/>工作日曆</a>
+        <a href="#payroll" data-page="payroll" className={page==='payroll'?'active':undefined}><span aria-hidden="true">＄</span>薪資核銷</a>
       </nav>
     </aside>
     <main><header className="topbar"><div>工作空間 <span>/</span> <strong>{labels[page]}</strong></div>
@@ -88,6 +90,7 @@ function App(){
           {!admin&&workspace.connection==='尚未登入'&&<Login login={workspace.login} notify={notify}/>}</div>
       </div></header>
       {admin&&loaded&&<div className="content" id="workspace">
+        {page==='payroll'?<Payroll data={data} saving={saving} notify={notify} submit={values=>write('payroll','POST',null,values)}/>:<>
         <section className="page-heading"><h1>{labels[page]}</h1><div className="page-actions">
           {page==='board'&&<><WeeklyAssignments data={data} date={date}/><WeeklyEfficiency data={data} date={date}/></>}
           <TimeCalculator/>
@@ -104,7 +107,7 @@ function App(){
           {page==='board'&&<Board data={data} tasks={tasks} counts={counts} overall={rates.overall} members={rates.members} edit={setEditor} change={change}/>}
           {page==='data'&&<DataList data={data} tasks={tasks} edit={setEditor} remove={remove} saving={saving}/>}
           {page==='people'&&<PeopleList data={data} query={query} members={rates.members} memberHours={rates.memberHours} edit={setEditor} remove={remove} saving={saving}/>}
-        </section></>}
+        </section></>}</>}
       </div>}
     </main>
     {admin&&editor&&<Editor editor={editor} data={data} counts={counts} saving={saving} onClose={()=>setEditor(null)} save={async(...args)=>{await write(...args);notify('已儲存變更');}}/>}

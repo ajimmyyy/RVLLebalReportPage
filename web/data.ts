@@ -14,7 +14,7 @@ async function request<T>(url:string, init?:RequestInit):Promise<T>{
   if(body===null)throw new Error('伺服器回傳格式不正確');
   return body as T;
 }
-const resource = (kind:Kind) => kind==='tasks'?'tasks':'annotators';
+const resource = (kind:Kind|'payroll') => kind==='people'?'annotators':kind;
 
 export function useWorkspace(notify:(text:string)=>void){
   const [admin,setAdmin]=useState<Admin|null>(null);
@@ -97,7 +97,7 @@ export function useWorkspace(notify:(text:string)=>void){
     setAdmin(user);
   },[]);
   async function logout(){await request('/api/session',{method:'DELETE'});clear();}
-  async function write(kind:Kind,method:string,id:string|null,values:Record<string,unknown>,target?:Status,draftKey?:string){
+  async function write(kind:Kind|'payroll',method:string,id:string|null,values:Record<string,unknown>,target?:Status,draftKey?:string){
     if(!online.current)throw new Error('連線恢復後才能儲存。');
     if(busy.current)throw new Error('正在儲存，請稍候。');
     const path='/api/'+resource(kind)+(id?'/'+id:'')+(target?'/transitions':'');

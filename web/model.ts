@@ -10,6 +10,7 @@ export type Task = Versioned & {
   started_at:string|null; deadline:string|null; completed_at:string|null;
   total_hours:string|null; review_hours:string|null; check_status:string; check_result:string|null;
   total_time_entries:TimeEntry[]; review_time_entries:TimeEntry[];
+  paid_at:string|null; paid_rate:string|null;
   returned_from_review:boolean;
   returned_on:string|null;
 };

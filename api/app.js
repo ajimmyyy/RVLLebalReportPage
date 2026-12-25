@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { mutate, fail } from './store.js';
+import { mutate, updatePayroll, fail } from './store.js';
 
 export function createApp({pool, verify, adminEmails, secureCookie=true, clientId='', loginRequired=true}) {
   const app=Fastify({bodyLimit:65536});
@@ -94,6 +94,11 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
     stream.write('event: ready\ndata: {}\n\n');
     streams.set(stream,req.token);stream.on('close',()=>streams.delete(stream));
   });
+  app.post('/api/payroll',async(req,reply)=>{
+    await updatePayroll(pool,req.body,req.admin.id);
+    for(const stream of streams.keys())stream.write('event: change\ndata: {"entity":"tasks"}\n\n');
+    return reply.code(204).send();
+  });
   for(const table of ['tasks','annotators']){
     const base='/api/'+table;
     const returnFields=table==='tasks'?', last_activation.returned_on IS NOT NULL AS returned_from_review, last_activation.returned_on':'';
@@ -133,11 +138,11 @@ export function createApp({pool, verify, adminEmails, secureCookie=true, clientI
       if(!/^[1-9][0-9]*$/.test(String(version)))fail(422,'請提供資料版本');
       try {
         const result=await pool.query(
-          'WITH removed AS (DELETE FROM '+table+' WHERE id=$1 AND version=$2 RETURNING *) '+
+          'WITH removed AS (DELETE FROM '+table+' WHERE id=$1 AND version=$2 '+(table==='tasks'?'AND paid_at IS NULL ':'')+'RETURNING *) '+
           'INSERT INTO change_history(entity,record_id,actor_id,changed_at,old_value,new_value) '+
           "SELECT $3,id,$4,clock_timestamp(),to_jsonb(removed),jsonb_build_object('deleted',true) FROM removed",
           [req.params.id,version,table,req.admin.id]);
-        if(!result.rowCount)fail(409,'資料已更新或已移除，請重新確認');
+        if(!result.rowCount)fail(409,'資料已更新、已移除或已核銷，請重新確認');
       } catch(error){
         if(error.code==='23503')fail(409,'仍有工作指派給這位人員，請先改派或停用人員。');
         throw error;

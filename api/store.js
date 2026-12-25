@@ -77,6 +77,7 @@ export async function mutate(pool, table, id, transition, body, actor, key, admi
     if(id){
       const result=await client.query('SELECT * FROM '+table+' WHERE id=$1 FOR UPDATE',[id]);
       previous=result.rows[0];
+      if(task && previous?.paid_at) fail(409,'資料已核銷，請先至薪資核銷撤銷後再修改');
       if(!previous) fail(404,'找不到紀錄');
       if(String(version)!==previous.version) fail(409,'資料已修改',{currentVersion:previous.version});
     }
@@ -118,4 +119,33 @@ export async function mutate(pool, table, id, transition, body, actor, key, admi
     await client.query('COMMIT');
     return {record,replay:false};
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+}
+
+export async function updatePayroll(pool, body, actor) {
+  const {action, items, rate} = body ?? {};
+  const pay = action === 'pay';
+  if (!pay && action !== 'reverse') fail(422,'核銷操作無效');
+  if (pay && (typeof rate !== 'string' || !/^\d{1,8}(\.\d{1,2})?$/.test(rate) || Number(rate)<=0))
+    fail(422,'請輸入正時薪，最多兩位小數');
+  const validId = value => typeof value==='string' && /^[1-9]\d{0,18}$/.test(value);
+  if (!Array.isArray(items) || !items.length || items.some(row=>!validId(row?.id)||!validId(row.version))
+      || new Set(items.map(row=>row.id)).size!==items.length) fail(422,'請選擇有效且不重複的資料');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT set_config('rvl.actor_id',$1,true),set_config('rvl.reason',$2,true)",
+      [actor,pay?'薪資核銷':'撤銷核銷']);
+    const {rows} = await client.query(
+      'SELECT id,version,paid_at FROM tasks WHERE id=ANY($1::bigint[]) AND status=\'done\' AND total_hours>0 ORDER BY id FOR UPDATE',
+      [items.map(row=>row.id)]);
+    const versions = new Map(items.map(row=>[row.id,row.version]));
+    if (rows.length !== items.length || rows.some(row=>row.version!==versions.get(row.id) || Boolean(row.paid_at)===pay))
+      fail(409,'資料或核銷狀態已變更，請重新勾選');
+    await client.query(`UPDATE tasks SET paid_rate=$1, paid_at=CASE WHEN $1::numeric IS NULL THEN NULL ELSE now() END
+      WHERE id=ANY($2::bigint[])`,[pay?rate:null,rows.map(row=>row.id)]);
+    await client.query('COMMIT');
+  } catch(error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {client.release();}
 }
