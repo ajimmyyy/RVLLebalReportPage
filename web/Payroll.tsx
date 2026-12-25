@@ -9,7 +9,6 @@ const minutes=(task:Task)=>Math.round(Number(task.total_hours)*60);
 const duration=(rows:Task[])=>durationLabel(rows.reduce((sum,row)=>sum+minutes(row),0));
 const key=(row:Task)=>row.id+'-'+row.version;
 const code=(row:Task)=>row.batch+' / '+row.rank;
-const rateKey='payroll.hourlyRate';
 type Props={
   data:Snapshot; saving:boolean; notify:(text:string)=>void;
   submit:(values:Record<string,unknown>)=>Promise<void>;
@@ -17,7 +16,7 @@ type Props={
 
 export function Payroll({data,saving,notify,submit}:Props){
   const [paid,setPaid]=useState(false);
-  const [rate,setRate]=useState(()=>localStorage.getItem(rateKey)??'');
+  const [rate,setRate]=useState('');
   const [expanded,setExpanded]=useState(new Set<string>());
   const [selected,setSelected]=useState(new Set<string>());
   const [preview,setPreview]=useState<Task[]>([]);
@@ -68,7 +67,7 @@ export function Payroll({data,saving,notify,submit}:Props){
       <div className="pay-controls">
         {!paid&&<label>時薪（NT$）<input type="text" inputMode="decimal" placeholder="輸入時薪" value={rate}
           aria-invalid={!!rate&&!validRate} onChange={e=>setRate(e.target.value.trim())}
-          onBlur={()=>{if(validRate)localStorage.setItem(rateKey,rate);else localStorage.removeItem(rateKey);}}/></label>}
+          /></label>}
         <button className="button primary" disabled={saving||!chosen.length||!ready} onClick={()=>open(chosen)}>
           {paid?'撤銷核銷':'核銷'}（{chosen.length}）</button>
       </div>

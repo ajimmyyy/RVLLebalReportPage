@@ -9,7 +9,7 @@ import {PersonSelect} from './PersonSelect';
 import {TimeCalculator} from './TimeCalculator';
 import {WeeklyAssignments} from './WeeklyAssignments';
 import {WeeklyEfficiency} from './WeeklyEfficiency';
-import {googleButton,message,useWorkspace} from './data';
+import {message,useWorkspace} from './data';
 import {assignmentCounts,format,overdue,personName,productivity,rateLabel,today} from './model';
 import type {EditorState,Kind,Status,Task} from './model';
 import './styles.css';
@@ -21,16 +21,6 @@ const currentPage=():Page=>{
   const hash=location.hash.slice(1);
   return Object.hasOwn(labels,hash)?hash as Page:'board';
 };
-function Login({login,notify}:{login:(credential:string)=>Promise<void>;notify:(text:string)=>void}){
-  const button=useRef<HTMLDivElement>(null);
-  useEffect(()=>{
-    if(!button.current)return;
-    const widget=googleButton(button.current,credential=>{void login(credential).catch(error=>notify(message(error)));});
-    widget.ready.catch(error=>notify(message(error)));
-    return widget.cancel;
-  },[login,notify]);
-  return <div id="google-button" ref={button}/>;
-}
 function App(){
   const [notice,setNotice]=useState('');
   const noticeTimer=useRef(0);
@@ -38,13 +28,14 @@ function App(){
     window.clearTimeout(noticeTimer.current);setNotice(text);
     noticeTimer.current=window.setTimeout(()=>setNotice(''),3500);
   },[]);
-  const workspace=useWorkspace(notify);
-  const {admin,data,loaded,saving,write}=workspace;
+  const workspace=useWorkspace();
+  const {data,loaded,saving,write}=workspace;
   const [page,setPage]=useState(currentPage);
   const [search,setSearch]=useState('');
   const [assignee,setAssignee]=useState('');
   const [stage,setStage]=useState('');
   const [editor,setEditor]=useState<EditorState|null>(null);
+  useEffect(()=>{if(!loaded){setEditor(null);setSearch("");setAssignee("");}},[loaded]);
   const [date,setDate]=useState(today);
   useEffect(()=>{
     const navigate=()=>{setPage(currentPage());setSearch('');setAssignee('');setStage('');};
@@ -72,6 +63,11 @@ function App(){
     ['未檢查',data.tasks.filter(t=>t.status==='review'&&t.check_status==='未檢查').length,''],
     ['標註完成',data.tasks.filter(t=>t.status==='done').length,'整體效率 '+rateLabel(rates.overall)]
   ] as const;
+  if(!loaded)return <main><section className="page-heading">
+    <h1>LabelFlow · {workspace.connection}</h1>
+    {workspace.connection==='尚未登入'?<a className="button primary" target="_top" href="/signin-with-chatgpt?return_to=%2F">使用 ChatGPT 登入</a>:
+    <a className="button" target="_top" href="/signout-with-chatgpt?return_to=%2F">登出</a>}
+  </section></main>;
   return <>
     <aside className="sidebar"><a className="brand" href="#board"><span className="brand-mark">L<span>↗</span></span><span>LabelFlow<small>標註管理工作台</small></span></a>
       <div className="workspace"><span className="workspace-icon">R</span><div>RVL 工作空間</div><span className="workspace-dot"/></div>
@@ -85,14 +81,26 @@ function App(){
     </aside>
     <main><header className="topbar"><div>工作空間 <span>/</span> <strong>{labels[page]}</strong></div>
       <div className="topbar-right"><span className="local-status" role="status">{workspace.connection}</span><span id="today">{date}</span>
-        <span id="identity">{admin?.display_name}</span>
-        <div className="account-action">{admin&&!admin.temporary&&<button id="logout" className="button" onClick={()=>{void workspace.logout().then(()=>setEditor(null)).catch(error=>notify(message(error)));}}>登出</button>}
-          {!admin&&workspace.connection==='尚未登入'&&<Login login={workspace.login} notify={notify}/>}</div>
+        <a className="button" target="_top" href="/signout-with-chatgpt?return_to=%2F">登出</a>
       </div></header>
-      {admin&&loaded&&<div className="content" id="workspace">
+      <div className="content" id="workspace">
         {page==='payroll'?<Payroll data={data} saving={saving} notify={notify} submit={values=>write('payroll','POST',null,values)}/>:<>
         <section className="page-heading"><h1>{labels[page]}</h1><div className="page-actions">
           {page==='board'&&<><WeeklyAssignments data={data} date={date}/><WeeklyEfficiency data={data} date={date}/></>}
+          {page==='data'&&workspace.canImport&&<label className="button">匯入舊資料
+            <input hidden type="file" accept=".rvl" disabled={saving} onChange={async e=>{
+              const file=e.target.files?.[0];
+              e.target.value='';
+              if(!file)return;
+              try{
+                if(file.size>1500000)throw new Error('檔案超過 1.5 MB');
+                const values=JSON.parse(await file.text());
+                if(window.confirm(`將匯入 ${values.people.length} 位人員、${values.tasks.length} 筆工作。確認後將關閉匯入功能。`)){
+                  await write('import','POST',null,values);
+                  notify('匯入完成');
+                }
+              }catch(error){notify(error instanceof SyntaxError?'檔案格式錯誤':message(error));}
+            }}/></label>}
           <TimeCalculator/>
           <button className="button primary" id="create" onClick={create}>{page==='people'?'＋ 新增人員':'＋ 新增資料'}</button>
         </div></section>
@@ -108,9 +116,9 @@ function App(){
           {page==='data'&&<DataList data={data} tasks={tasks} edit={setEditor} remove={remove} saving={saving}/>}
           {page==='people'&&<PeopleList data={data} query={query} members={rates.members} memberHours={rates.memberHours} edit={setEditor} remove={remove} saving={saving}/>}
         </section></>}</>}
-      </div>}
+      </div>
     </main>
-    {admin&&editor&&<Editor editor={editor} data={data} counts={counts} saving={saving} onClose={()=>setEditor(null)} save={async(...args)=>{await write(...args);notify('已儲存變更');}}/>}
+    {editor&&<Editor editor={editor} data={data} counts={counts} saving={saving} onClose={()=>setEditor(null)} save={async(...args)=>{await write(...args);notify('已儲存變更');}}/>}
     <div id="toast" className={'toast'+(notice?' show':'')} role="status" aria-live="polite">{notice}</div>
   </>;
 }

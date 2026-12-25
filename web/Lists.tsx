@@ -44,7 +44,7 @@ export function DataList({data,tasks,edit,remove,saving}:{data:Snapshot;tasks:Ta
         <td><span className={'badge '+t.status}>{statuses[t.status]}</span><small>{personName(data.people,t.annotator_id)}</small></td>
         <td>{t.started_at??'—'}<small className={overdue(t)?'deadline-warning':undefined}>{overdue(t)&&'逾期 · '}截止 {t.deadline??'未設定'}</small></td>
         <td>{taskDurationLabel(t.total_hours)}</td><td>{rateLabel(rate(t))}</td>
-        <td>{t.updated_by_name??'未記錄'}<small>{dateTime(t.updated_at)}</small></td>
+        <td><small>{dateTime(t.updated_at)}</small></td>
         <td className="remove-cell" onClick={e=>e.stopPropagation()}><Removal kind="tasks" row={t} remove={remove} saving={saving}/></td>
       </tr>)}</tbody></table></div>
     {!visible.length&&<div className="empty-state">{data.tasks.length?'沒有符合條件的資料。':'尚無資料'}</div>}
@@ -55,7 +55,7 @@ export function DataList({data,tasks,edit,remove,saving}:{data:Snapshot;tasks:Ta
 }
 
 export function PeopleList({data,query,members,memberHours,edit,remove,saving}:{data:Snapshot;query:string;members:Map<string,number>;memberHours:Map<string,number>;edit:(editor:EditorState)=>void;remove:Remove;saving:boolean}){
-  const annotators=data.people.filter(p=>!p.is_administrator);
+  const annotators=data.people;
   const people=annotators.filter(p=>[p.name,p.email,p.student_number].some(value=>value.toLowerCase().includes(query)));
   return <><div className="table-shell"><table><thead><tr>{['標註人員','學號','電子郵件','人員狀態','標註中','檢查中','已完成','總標註時間','個人效率'].map(title=><th key={title}>{title}</th>)}<th className="remove-cell">操作</th></tr></thead>
     <tbody>{people.map(p=><tr key={p.id} data-person-row={p.id} onClick={()=>edit({kind:'people',row:p})}>

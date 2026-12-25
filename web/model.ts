@@ -3,19 +3,18 @@ export type Status = keyof typeof statuses;
 export const moves: Record<Status, Status[]> = {backlog:['active'],active:['backlog','review'],review:['active','done'],done:['review']};
 export const checks = ['未檢查','完成檢查','ITRI檢查'];
 export const results = ['通過','輕','中','重'];
-type Versioned = {id:string; version:string; created_at:string; updated_at:string; updated_by_name?:string};
+type Versioned = {id:string; version:string; created_at:string; updated_at:string};
 export type TimeEntry = {id:number;hours:string;minutes:string};
 export type Task = Versioned & {
   batch:string; rank:string; quantity:number; status:Status; annotator_id:string|null;
   started_at:string|null; deadline:string|null; completed_at:string|null;
-  total_hours:string|null; review_hours:string|null; check_status:string; check_result:string|null;
+  total_hours:number|null; review_hours:number|null; check_status:string; check_result:string|null;
   total_time_entries:TimeEntry[]; review_time_entries:TimeEntry[];
   paid_at:string|null; paid_rate:string|null;
   returned_from_review:boolean;
   returned_on:string|null;
 };
-export type Person = Versioned & {name:string;student_number:string;email:string;enabled:boolean;is_administrator?:boolean};
-export type Admin = {id:string;display_name:string;email:string;temporary?:boolean};
+export type Person = Versioned & {name:string;student_number:string;email:string;enabled:boolean};
 export type Snapshot = {tasks:Task[]; people:Person[]};
 export type Kind = keyof Snapshot;
 export type EditorState = {kind:'tasks'; row:Task|null; target?:Status; person?:string; check?:string; full?:boolean}

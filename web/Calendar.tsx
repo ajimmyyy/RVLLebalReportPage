@@ -63,8 +63,7 @@ export function Calendar({data,today,edit}:{data:Snapshot;today:string;edit:(edi
     const day=week*7+column-offset+1;
     return day<1||day>days?null:`${month}-${String(day).padStart(2,'0')}`;
   }));
-  const assignedPeople=new Set(data.tasks.map(task=>task.annotator_id));
-  const people=data.people.filter(person=>!person.is_administrator||assignedPeople.has(person.id))
+  const people=[...data.people]
     .sort((a,b)=>a.name.localeCompare(b.name,'zh-TW',{numeric:true}));
 
   function agendaFor(date:string):CalendarEvent[]{

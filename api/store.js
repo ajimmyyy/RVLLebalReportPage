@@ -1,13 +1,17 @@
-import { createHash } from 'node:crypto';
-import pg from 'pg';
-
-// A PostgreSQL DATE represents a calendar day, including in JSON responses.
-pg.types.setTypeParser(1082, value => value);
-
-export function fail(statusCode, message, details = {}) {
-  throw Object.assign(new Error(message), {statusCode, details});
+export const admins = new Set(['920418jimmy@gmail.com']);
+export class ApiError extends Error {
+  constructor(status,message){super(message);this.status=status;}
 }
-
+export function fail(status,message){throw new ApiError(status,message);}
+function check(ok,message='欄位格式或資料條件不符'){if(!ok)fail(422,message);}
+const validId=v=>typeof v==='string'&&/^[1-9]\d{0,15}$/.test(v)&&Number.isSafeInteger(+v);
+const text=v=>typeof v==='string'&&v.length>0&&v.length<=254&&v.trim()===v&&!/[\x00-\x1f]/.test(v);
+const date=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().startsWith(v);
+const timestamp=v=>typeof v==='string'&&v.length<=40&&/^\d{4}-\d\d-\d\dT/.test(v)&&Number.isFinite(Date.parse(v));
+const rate=v=>typeof v==='string'&&/^\d{1,8}(\.\d{1,2})?$/.test(v)&&Number(v)>0;
+export function keys(obj,allowed){
+  check(obj && typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).every(k=>allowed.includes(k)),'含有不可修改的欄位');
+}
 const timeEntryFields = new Set(['review_time_entries','total_time_entries']);
 const taskFields = new Set([
   ...'batch rank quantity annotator_id deadline started_at completed_at check_status check_result total_hours review_hours'.split(' '),
@@ -23,6 +27,7 @@ function validTimeEntries(value) {
   let total=0;
   const validPart=part=>typeof part==='string'&&/^\d*$/.test(part)&&Number.isSafeInteger(Number(part));
   for(const row of value){
+    keys(row,["id","hours","minutes"]);
     if(!row||!Number.isSafeInteger(row.id)||row.id<0||ids.has(row.id)||
       !validPart(row.hours)||!validPart(row.minutes)||Number(row.minutes)>59)return false;
     ids.add(row.id);
@@ -31,57 +36,90 @@ function validTimeEntries(value) {
   return Number.isSafeInteger(total);
 }
 
-function validate(fields, task) {
-  if (fields.deadline != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.deadline)) fail(422,'Deadline 請填 YYYY-MM-DD 日期');
-  if (fields.started_at != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.started_at)) fail(422,'開始標註日期請填 YYYY-MM-DD');
-  if (fields.completed_at != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.completed_at)) fail(422,'完成日期請填 YYYY-MM-DD');
-  for (const [key, value] of Object.entries(fields)) {
-    if (['quantity','total_hours','review_hours'].includes(key)) {
-      if (value === null && key !== 'quantity') continue;
-      if (!Number.isFinite(value) || value < 0 || (key === 'quantity' && !Number.isInteger(value))) fail(422,'數量或工時無效');
-    } else if(timeEntryFields.has(key)){
-      if(!validTimeEntries(value))fail(422,'時間計算機明細無效');
-    } else if (key==='enabled') {
-      if (typeof value !== 'boolean') fail(422,'旗標須為布林值');
-    } else if (key === 'annotator_id') {
-      if (value !== null && !/^[1-9][0-9]*$/.test(String(value))) fail(422,'人員 ID 無效');
-    } else if (value !== null && typeof value !== 'string') fail(422,'欄位須為文字');
-  }
-  if ('rank' in fields && !/^[0-9]{3}$/.test(fields.rank)) fail(422,'rank 必須為三位數');
-  if (!task && 'email' in fields && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email)) fail(422,'郵件格式錯誤');
+function validatePerson(p){
+  check(text(p.name)&&text(p.student_number)&&text(p.email)&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email));
+  check(typeof p.enabled==='boolean'&&!admins.has(p.email.toLowerCase()),'管理員不能列為標註人員');
 }
-
-export async function mutate(pool, table, id, transition, body, actor, key, adminEmails = new Set()) {
-  const task = table === 'tasks';
-  const allowed = task ? taskFields : personFields;
-  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400,'請提供 JSON 物件');
-  const {version, reason, status, ...fields} = body;
-  if (reason !== undefined && typeof reason !== 'string') fail(422,'原因須為文字');
-  if ((!transition && status !== undefined) || Object.keys(fields).some(k=>!allowed.has(k))) fail(422,'含有不可修改的欄位');
-  if (id && !/^[1-9][0-9]*$/.test(String(version))) fail(422,'必須提供讀取時的 version');
-  if (id && !transition && !Object.keys(fields).length) fail(422,'請提供修改欄位');
-  validate(fields,task);
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    if (key) {
-      if (typeof key !== 'string' || key.length>200) fail(400,'Idempotency-Key 無效');
-      const fingerprint=createHash('sha256').update(JSON.stringify([table,id,transition,body])).digest('hex');
-      await client.query('INSERT INTO api_requests(actor_id,request_key,fingerprint) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[actor,key,fingerprint]);
-      const {rows:[entry]}=await client.query('SELECT * FROM api_requests WHERE actor_id=$1 AND request_key=$2 FOR UPDATE',[actor,key]);
-      if(entry.fingerprint!==fingerprint) fail(409,'請求識別碼已用於其他操作');
-      if(entry.response){await client.query('COMMIT');return {record:entry.response,replay:true};}
+function validateTask(t){
+  check(text(t.batch)&&typeof t.rank==='string'&&/^\d{3}$/.test(t.rank)&&Number.isInteger(t.quantity)&&t.quantity>=0&&t.quantity<=2147483647);
+  check(typeof t.status==='string'&&Object.hasOwn(moves,t.status));
+  check(t.status==='backlog'?t.annotator_id===null:validId(t.annotator_id)&&date(t.started_at)&&date(t.deadline),'請確認人員、開始日期與截止日期');
+  for(const v of [t.deadline,t.started_at,t.completed_at,t.returned_on])check(v===null||date(v));
+  check(!t.started_at||((!t.deadline||t.deadline>=t.started_at)&&(!t.completed_at||t.completed_at>=t.started_at)));
+  check(['未檢查','完成檢查','ITRI檢查'].includes(t.check_status));
+  check(t.check_status==='完成檢查'?['通過','輕','中','重'].includes(t.check_result):t.check_result===null);
+  check(t.status==='done'?t.completed_at!==null&&t.total_hours!==null&&t.check_status!=='未檢查':t.completed_at===null);
+  for(const v of [t.total_hours,t.review_hours])check(v===null||(Number.isFinite(v)&&v>=0&&v<=1e7));
+  check(validTimeEntries(t.total_time_entries)&&validTimeEntries(t.review_time_entries));
+  check(t.paid_at===null?t.paid_rate===null:timestamp(t.paid_at)&&rate(t.paid_rate)&&t.status==='done'&&t.total_hours>0);
+}
+function unique(rows,key){
+  if(new Set(rows.map(key)).size!==rows.length)fail(409,'識別欄位重複');
+}
+export function validateImport(data){
+  keys(data,['tasks','people']);
+  const meta=['id','version','created_at','updated_at'];
+  for(const kind of ['people','tasks']){
+    const rows=data[kind];
+    check(Array.isArray(rows));
+    for(const row of rows){
+      keys(row,[...meta,...(kind==='people'?personFields:[...taskFields,'status','paid_at','paid_rate','returned_on'])]);
+      check(validId(row.id)&&validId(row.version)&&timestamp(row.created_at)&&timestamp(row.updated_at));
+      if(kind==='people')validatePerson(row);
+      else validateTask(row);
     }
-    await client.query("SELECT set_config('rvl.actor_id',$1,true),set_config('rvl.reason',$2,true)",[actor,reason??'']);
-    let previous;
-    if(id){
-      const result=await client.query('SELECT * FROM '+table+' WHERE id=$1 FOR UPDATE',[id]);
-      previous=result.rows[0];
-      if(task && previous?.paid_at) fail(409,'資料已核銷，請先至薪資核銷撤銷後再修改');
-      if(!previous) fail(404,'找不到紀錄');
-      if(String(version)!==previous.version) fail(409,'資料已修改',{currentVersion:previous.version});
-    }
-    if(task){
+    unique(rows,r=>r.id);
+  }
+  const ids=new Set(data.people.map(p=>p.id));
+  check(data.tasks.every(t=>!t.annotator_id||ids.has(t.annotator_id)));
+  unique(data.people,p=>p.student_number);
+  unique(data.tasks,t=>JSON.stringify([t.batch,t.rank]));
+  check(data.tasks.length+data.people.length>0);
+}
+function payroll(data,body,now){
+  keys(body,['action','items','rate']);
+  const {action,items}=body;
+  const pay=action==='pay';
+  check(pay?rate(body.rate):action==='reverse'&&body.rate===undefined);
+  check(Array.isArray(items)&&items.length);
+  const tasks=new Map(data.tasks.map(t=>[t.id,t]));
+  for(const item of items){
+    keys(item,['id','version']);
+    const t=tasks.get(item.id);
+    if(!t||t.version!==item.version||t.status!=='done'||!(t.total_hours>0)||!!t.paid_at===pay)fail(409,'核銷狀態已變更');
+    tasks.delete(t.id);
+    Object.assign(t,{paid_rate:pay?body.rate:null,paid_at:pay?now:null,version:String(+t.version+1),updated_at:now});
+  }
+}
+export function mutate(data,method,path,body,revision){
+  const now=new Date().toISOString();
+  if(method==='POST'&&path==='/api/import'){
+    if(revision)fail(409,'只能匯入全新工作空間');
+    validateImport(body);
+    Object.assign(data,body);
+    return;
+  }
+  if(method==='POST'&&path==='/api/payroll')return payroll(data,body,now);
+  const match=/^\/api\/(tasks|annotators)(?:\/([1-9]\d*)(\/transitions)?)?$/.exec(path);
+  if(!match)fail(404,'找不到操作');
+  const [,table,id,transition]=match;
+  const task=table==='tasks';
+  check(transition?task&&method==='POST':id?['PATCH','DELETE'].includes(method):method==='POST');
+  const rows=task?data.tasks:data.people;
+  const previous=rows.find(r=>r.id===id);
+  const allowed=[...(task?taskFields:personFields)];
+  if(transition)allowed.push('status');
+  if(id)allowed.push('version');
+  keys(body,method==='DELETE'?['version']:allowed);
+  const {version,status,...fields}=body;
+  if(id&&(!previous||version!==previous.version||previous.paid_at))fail(409,'資料已更新、移除或核銷');
+  if(method==='DELETE'){
+    if(!task&&data.tasks.some(t=>t.annotator_id===id))fail(409,'請先改派工作');
+    rows.splice(rows.indexOf(previous),1);
+    return;
+  }
+  check(transition||Object.keys(fields).length);
+  if(task){
       const from=previous?.status??'backlog';
       let to=from;
       if(transition){
@@ -103,49 +141,17 @@ export async function mutate(pool, table, id, transition, body, actor, key, admi
         Object.assign(fields,{check_status:'ITRI檢查',check_result:null});
       }
       if(from==='done' && to!=='done') fields.completed_at=null;
-      if(fields.annotator_id && String(fields.annotator_id)!==previous?.annotator_id){
-        const result=await client.query('SELECT enabled,email FROM annotators WHERE id=$1 FOR SHARE',[fields.annotator_id]);
-        if(!result.rows[0]?.enabled) fail(422,'請選擇啟用中的人員');
-        if(adminEmails.has(result.rows[0].email.trim().toLowerCase())) fail(422,'管理員登入帳號不能接受標註指派');
-      }
-    }
-    const names=Object.keys(fields), values=names.map(key=>timeEntryFields.has(key)?JSON.stringify(fields[key]):fields[key]);
-    if(!names.length) fail(422,'缺少必填欄位');
-    const params=names.map((_,i)=>'$'+(i+1));
-    const sql=id?'UPDATE '+table+' SET '+names.map((k,i)=>k+'='+params[i]).join(',')+' WHERE id=$'+(values.length+1):
-      'INSERT INTO '+table+' ('+names.join(',')+') VALUES ('+params.join(',')+')';
-    const {rows:[record]}=await client.query(sql+' RETURNING *',id?[...values,id]:values);
-    if(key)await client.query('UPDATE api_requests SET response=$3 WHERE actor_id=$1 AND request_key=$2',[actor,key,record]);
-    await client.query('COMMIT');
-    return {record,replay:false};
-  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
-}
-
-export async function updatePayroll(pool, body, actor) {
-  const {action, items, rate} = body ?? {};
-  const pay = action === 'pay';
-  if (!pay && action !== 'reverse') fail(422,'核銷操作無效');
-  if (pay && (typeof rate !== 'string' || !/^\d{1,8}(\.\d{1,2})?$/.test(rate) || Number(rate)<=0))
-    fail(422,'請輸入正時薪，最多兩位小數');
-  const validId = value => typeof value==='string' && /^[1-9]\d{0,18}$/.test(value);
-  if (!Array.isArray(items) || !items.length || items.some(row=>!validId(row?.id)||!validId(row.version))
-      || new Set(items.map(row=>row.id)).size!==items.length) fail(422,'請選擇有效且不重複的資料');
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query("SELECT set_config('rvl.actor_id',$1,true),set_config('rvl.reason',$2,true)",
-      [actor,pay?'薪資核銷':'撤銷核銷']);
-    const {rows} = await client.query(
-      'SELECT id,version,paid_at FROM tasks WHERE id=ANY($1::bigint[]) AND status=\'done\' AND total_hours>0 ORDER BY id FOR UPDATE',
-      [items.map(row=>row.id)]);
-    const versions = new Map(items.map(row=>[row.id,row.version]));
-    if (rows.length !== items.length || rows.some(row=>row.version!==versions.get(row.id) || Boolean(row.paid_at)===pay))
-      fail(409,'資料或核銷狀態已變更，請重新勾選');
-    await client.query(`UPDATE tasks SET paid_rate=$1, paid_at=CASE WHEN $1::numeric IS NULL THEN NULL ELSE now() END
-      WHERE id=ANY($2::bigint[])`,[pay?rate:null,rows.map(row=>row.id)]);
-    await client.query('COMMIT');
-  } catch(error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {client.release();}
+    if(to==='active'&&from!==to)fields.returned_on=from==='review'?todayInTaipei():null;
+    if(fields.annotator_id&&fields.annotator_id!==previous?.annotator_id)
+      check(data.people.some(p=>p.id===fields.annotator_id&&p.enabled),'請選擇啟用中的人員');
+  }
+  const defaults=task?{annotator_id:null,status:'backlog',started_at:null,deadline:null,completed_at:null,
+    review_hours:null,total_hours:null,review_time_entries:[],total_time_entries:[],check_status:'未檢查',
+    check_result:null,paid_at:null,paid_rate:null,returned_on:null}:{enabled:true};
+  const row={...defaults,created_at:now,...previous,...fields,updated_at:now,
+    id:id??String(revision+1),version:id?String(+version+1):"1"};
+  check(validId(row.id)&&validId(row.version));
+  if(task)validateTask(row);else validatePerson(row);
+  if(previous)Object.assign(previous,row);else rows.push(row);
+  unique(rows,task?t=>JSON.stringify([t.batch,t.rank]):p=>p.student_number);
 }

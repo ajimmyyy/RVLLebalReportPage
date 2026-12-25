@@ -17,14 +17,14 @@ type Props=SelectHTMLAttributes<HTMLSelectElement>&{
 };
 
 export function PersonSelect({people,counts,current,filter,className='',...props}:Props){
-  const options=people.filter(person=>person.id===current||(!person.is_administrator&&(filter||person.enabled)));
+  const options=people.filter(person=>person.id===current||((filter||person.enabled)));
   return <select {...props} className={`person-select ${className}`}>
     {customizable&&<button type="button">{createElement('selectedcontent')}</button>}
     <option value="">{filter?'所有標註人員':'選擇標註人員'}</option>
     {options.map(person=>{
-      const name=person.name+(filter?'':person.is_administrator?'（原指派）':person.enabled?'':'（停用）');
+      const name=person.name+(filter?'':person.enabled?'':'（停用）');
       const workload=counts.get(person.id);
-      const idle=!filter&&person.enabled&&!person.is_administrator&&!workload?.active&&!workload?.returned;
+      const idle=!filter&&person.enabled&&!workload?.active&&!workload?.returned;
       return <option key={person.id} value={person.id}>
         {name}
         {customizable

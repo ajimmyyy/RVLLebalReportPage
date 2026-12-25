@@ -70,9 +70,7 @@ nav a.active{background:#303030;color:#ededed;box-shadow:inset 3px 0 #bdbdbd}
 .data-pager button:disabled{opacity:.45;cursor:default}
 .form-section{grid-column:1/-1;font-size:13px;margin:6px 0 0;border-bottom:1px solid var(--line);padding-bottom:7px}
 
-.account-action{display:flex;justify-content:flex-end;align-items:center}
-.account-action [hidden]{display:none}
-@media(max-width:650px){.topbar:has(.account-action) #today{display:none}.topbar:has(.account-action){height:auto;min-height:52px;flex-wrap:wrap;gap:8px;padding-block:6px}.topbar-right:has(.account-action){margin-left:auto}}
+@media(max-width:650px){.topbar #today{display:none}.topbar{height:auto;min-height:52px;flex-wrap:wrap;gap:8px;padding-block:6px}.topbar-right{margin-left:auto}}
 .remove-button{color:#ff9292;background:transparent;border:1px solid transparent;border-radius:5px;min-width:34px;min-height:34px;padding:4px 8px;font-weight:600}
 .remove-button span{font-size:20px}
 .remove-button:hover,.remove-button:focus-visible{border-color:#eb7777;background:#3d2222}

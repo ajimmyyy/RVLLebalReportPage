@@ -9,7 +9,7 @@ import {TimeCalculator,timeEntriesError} from './TimeCalculator';
 type Option=[string,string];
 export const statusOptions=Object.entries(statuses) as Option[];
 const choices=(values:string[]):Option[]=>values.map(value=>[value,value]);
-function durationParts(value?:string|null){
+function durationParts(value?:number|null){
   if(value==null)return {hours:'',minutes:''};
   const {hours,minutes}=splitDuration(Math.round(Number(value)*60));
   return {hours:String(hours),minutes:String(minutes)};
@@ -29,7 +29,7 @@ export type Save = (kind:EditorState['kind'],method:string,id:string|null,values
 
 export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorState;data:Snapshot;counts:Map<string,AssignmentCounts>;onClose:()=>void;save:Save;saving:boolean}){
   const dialog=useRef<HTMLDialogElement>(null);
-  const draft=useRef(globalThis.crypto?.randomUUID?.()??String(Math.random()));
+  const draft=useRef(crypto.randomUUID());
   const [error,setError]=useState('');
   const task=editor.kind==='tasks'?editor.row:null;
   const person=editor.kind==='people'?editor.row:null;
@@ -70,10 +70,9 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
         if(!moves[task.status].includes(next)){setError('請依工作欄位的順序移動。');return;}
         target=next;values.status=next;
       }
-      for(const key of ['batch','rank','annotator_id','deadline','started_at','completed_at','check_status','check_result','reason']){
+      for(const key of ['batch','rank','annotator_id','deadline','started_at','completed_at','check_status','check_result']){
         if(key in fields)values[key]=fields[key].trim()||null;
       }
-      if(values.reason===null)delete values.reason;
       if('quantity' in fields)values.quantity=Number(fields.quantity);
       if('review_hours' in fields){
         if(reviewDurationChanged)values.review_hours=reviewIsBlank?null:(Number(reviewDuration.hours)*60+Number(reviewDuration.minutes))/60;
@@ -166,7 +165,6 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
           setDuration({hours:String(hours),minutes:String(minutes)});
         }}/>
       </div></>;
-    const reason=<label className="field full">退回 / 重開原因（選填）<input name="reason" maxLength={200}/></label>;
     body=editor.full?<><h3 className="form-section">資料識別</h3>{basic}
       <h3 className="form-section">指派與進度</h3>
       <Select label="工作狀態" name="status" value={stage} items={statusOptions} onChange={value=>{
@@ -175,14 +173,13 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
       <Field label="開始標註日期" name="started_at" type="date" defaultValue={task?.started_at??''}/>
       <h3 className="form-section">檢查</h3>{review}{stage==='review'&&stageDuration}
       <h3 className="form-section">完成紀錄</h3>{completion}
-      {task&&<div className="field full audit-details">紀錄資訊<small>創建時間：{dateTime(task.created_at)}<br/>最後修改人員：{task.updated_by_name??'—'}<br/>最後修改時間：{dateTime(task.updated_at)}</small></div>}{reason}
+      {task&&<div className="field full audit-details">紀錄資訊<small>創建時間：{dateTime(task.created_at)}<br/>最後修改時間：{dateTime(task.updated_at)}</small></div>}
     </>:!task?<>{basic}{assignment}{deadline}</>:<>
       <div className="field full task-context"><strong>{task.batch} · Rank {task.rank}</strong><small>{statuses[stage]} · {task.quantity} obj · {personName(data.people,task.annotator_id)}</small></div>
       {stage==='backlog'&&(editor.target?<div className="field full">撤回後將清除指派人員與 Deadline。</div>:<>{assignment}{deadline}</>)}
       {stage==='active'&&<>{!task.annotator_id&&assignment}{deadline}</>}
       {stage==='review'&&<>{review}{quantity}{stageDuration}</>}
       {stage==='done'&&<>{quantity}{completion}</>}
-      {editor.target&&statusOptions.findIndex(([value])=>value===stage)<statusOptions.findIndex(([value])=>value===task.status)&&reason}
     </>;
   }
   return <dialog ref={dialog} id="editor" aria-labelledby="dialog-title" onCancel={event=>{event.preventDefault();if(!saving)onClose();}}>
