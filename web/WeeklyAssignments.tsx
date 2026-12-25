@@ -1,4 +1,5 @@
 import {useRef,useState} from 'react';
+import {downloadAssignmentImage} from './assignmentImage';
 import {boardColumn,personName,weekOf} from './model';
 import type {Snapshot,Task} from './model';
 
@@ -21,6 +22,7 @@ function taskDescription(task:Task,weekStart:string){
 export function WeeklyAssignments({data,date}:{data:Snapshot;date:string}){
   const dialog=useRef<HTMLDialogElement>(null);
   const [light,setLight]=useState(false);
+  const [exporting,setExporting]=useState(false);
   const tasks=boardColumn(data.tasks,'active',data.people);
   const tasksByStudent=new Map<string|null,{task:Task;number:number}[]>();
   tasks.forEach((task,index)=>{
@@ -32,6 +34,18 @@ export function WeeklyAssignments({data,date}:{data:Snapshot;date:string}){
 
   const {start:weekStart,end:weekEnd}=weekOf(date);
 
+  async function exportImage(){
+    if(!dialog.current||exporting)return;
+    setExporting(true);
+    try{
+      await downloadAssignmentImage(dialog.current,weekStart);
+    }catch{
+      window.alert('無法匯出工作分配圖片，請稍後再試。');
+    }finally{
+      setExporting(false);
+    }
+  }
+
   return <>
     <button type="button" className="button" aria-haspopup="dialog" onClick={()=>dialog.current?.showModal()}>當週工作分配</button>
     <dialog ref={dialog} className="weekly-assignments" data-theme={light?'light':'dark'}
@@ -42,6 +56,7 @@ export function WeeklyAssignments({data,date}:{data:Snapshot;date:string}){
           <p id="weekly-assignments-summary">{weekStart} ～ {weekEnd} · 目前標註中 {tasks.length} 份</p>
         </div>
         <div className="assignment-actions">
+          <button type="button" className="button" disabled={exporting} onClick={exportImage}>{exporting?'匯出中…':'下載 PNG'}</button>
           <button type="button" className="button assignment-theme-toggle" aria-pressed={light} onClick={()=>setLight(current=>!current)}>淺色模式</button>
           <button type="button" className="icon-button close-dialog" aria-label="關閉當週工作分配" onClick={()=>dialog.current?.close()}/>
         </div>

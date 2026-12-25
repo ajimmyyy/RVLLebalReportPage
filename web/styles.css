@@ -29,23 +29,23 @@
   --assignment-line:#cbd4e1;
   color-scheme:light;
 }
-.weekly-assignments .dialog-heading{flex:none;align-items:flex-start;gap:12px;margin-bottom:16px}
+.weekly-assignments .dialog-heading{flex:none;flex-wrap:wrap;align-items:flex-start;gap:12px;margin-bottom:16px}
 .weekly-assignments h2{margin:0 0 6px}
 .weekly-assignments p{margin:0;color:var(--assignment-muted);font-size:12px}
-.assignment-actions{display:flex;align-items:center;gap:8px}
-.weekly-assignments .assignment-theme-toggle,.weekly-assignments .close-dialog{
+.assignment-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.weekly-assignments .assignment-actions .button,.weekly-assignments .close-dialog{
   background:var(--assignment-even);
   color:var(--assignment-text);
   border-color:var(--assignment-line);
 }
-.weekly-assignments .assignment-theme-toggle:hover,.weekly-assignments .close-dialog:hover{background:var(--assignment-header)}
+.weekly-assignments .assignment-actions .button:hover,.weekly-assignments .close-dialog:hover{background:var(--assignment-header)}
 .weekly-assignments .assignment-theme-toggle[aria-pressed="true"]{
   background:#deebff;
   border-color:#8fadd9;
   color:#204877;
 }
 .weekly-assignments .table-shell{min-height:0;background:var(--assignment-surface);border-color:var(--assignment-line)}
-.weekly-assignments th,.weekly-assignments td{padding-inline:12px}
+.weekly-assignments th,.weekly-assignments td{padding:6px 12px}
 .weekly-assignments thead th{
   background:#252d3a;
   color:#fff;
@@ -55,7 +55,7 @@
   top:0;
   z-index:1;
 }
-.weekly-assignments [lang="en"]{display:block;font-size:10px;margin-top:4px}
+.weekly-assignments [lang="en"]{display:block;font-size:10px;margin-top:2px}
 .weekly-assignments td,.weekly-assignments td strong{color:var(--assignment-text)}
 .weekly-assignments td{border-color:var(--assignment-line)}
 .weekly-assignments td [lang="en"]{color:var(--assignment-muted)}
