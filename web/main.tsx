@@ -1,3 +1,4 @@
+import {Backups} from './Backups';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Payroll} from './Payroll';
@@ -87,6 +88,7 @@ function App(){
         {page==='payroll'?<Payroll data={data} saving={saving} notify={notify} submit={values=>write('payroll','POST',null,values)}/>:<>
         <section className="page-heading"><h1>{labels[page]}</h1><div className="page-actions">
           {page==='board'&&<><WeeklyAssignments data={data} date={date}/><WeeklyEfficiency data={data} date={date}/></>}
+          {page==='data'&&<Backups workspace={workspace}/>}
           {page==='data'&&workspace.canImport&&<label className="button">匯入舊資料
             <input hidden type="file" accept=".rvl" disabled={saving} onChange={async e=>{
               const file=e.target.files?.[0];
@@ -118,7 +120,7 @@ function App(){
         </section></>}</>}
       </div>
     </main>
-    {editor&&<Editor editor={editor} data={data} counts={counts} saving={saving} onClose={()=>setEditor(null)} save={async(...args)=>{await write(...args);notify('已儲存變更');}}/>}
+    {editor&&<Editor offline={workspace.offline} editor={editor} data={data} counts={counts} saving={saving} onClose={()=>setEditor(null)} save={async(...args)=>{await write(...args);notify('已儲存變更');}}/>}
     <div id="toast" className={'toast'+(notice?' show':'')} role="status" aria-live="polite">{notice}</div>
   </>;
 }

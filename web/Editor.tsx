@@ -27,7 +27,7 @@ function Select({label,name,items,value,onChange,disabled,required}:{label:strin
 }
 export type Save = (kind:EditorState['kind'],method:string,id:string|null,values:Record<string,unknown>,target?:Status,draftKey?:string)=>Promise<void>;
 
-export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorState;data:Snapshot;counts:Map<string,AssignmentCounts>;onClose:()=>void;save:Save;saving:boolean}){
+export function Editor({offline,editor,data,counts,onClose,save,saving}:{offline:boolean;editor:EditorState;data:Snapshot;counts:Map<string,AssignmentCounts>;onClose:()=>void;save:Save;saving:boolean}){
   const dialog=useRef<HTMLDialogElement>(null);
   const draft=useRef(crypto.randomUUID());
   const [error,setError]=useState('');
@@ -187,8 +187,8 @@ export function Editor({editor,data,counts,onClose,save,saving}:{editor:EditorSt
       <button type="button" className="icon-button close-dialog" id="close-dialog" aria-label="關閉" onClick={onClose} disabled={saving}/></div>
       <div className="form-grid" id="form-fields">{body}</div>
       <p id="form-error" role="alert">{conflict?latest?'資料已更新，請重新開啟最新版本。':'此筆資料已移除。':error}</p>
-      <div className="dialog-footer"><span>變更將同步至工作空間</span><button type="button" className="button" onClick={onClose} disabled={saving}>取消</button>
-        <button type="submit" className="button primary" disabled={saving||!!conflict}>儲存變更</button></div>
+      <div className="dialog-footer"><span>{offline?'連線中斷，請保留此視窗，恢復後再儲存。':'變更將同步至工作空間'}</span><button type="button" className="button" onClick={onClose} disabled={saving}>取消</button>
+        <button type="submit" className="button primary" disabled={offline||saving||!!conflict}>儲存變更</button></div>
     </form></dialog>;
 }
 

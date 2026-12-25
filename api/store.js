@@ -1,4 +1,4 @@
-export const admins = new Set(['920418jimmy@gmail.com']);
+export const admins = new Set(['920418jimmy@gmail.com','t114598016@ntut.org.tw']);
 export class ApiError extends Error {
   constructor(status,message){super(message);this.status=status;}
 }
@@ -56,7 +56,7 @@ function validateTask(t){
 function unique(rows,key){
   if(new Set(rows.map(key)).size!==rows.length)fail(409,'識別欄位重複');
 }
-export function validateImport(data){
+export function validateImport(data,allowEmpty=false){
   keys(data,['tasks','people']);
   const meta=['id','version','created_at','updated_at'];
   for(const kind of ['people','tasks']){
@@ -74,7 +74,7 @@ export function validateImport(data){
   check(data.tasks.every(t=>!t.annotator_id||ids.has(t.annotator_id)));
   unique(data.people,p=>p.student_number);
   unique(data.tasks,t=>JSON.stringify([t.batch,t.rank]));
-  check(data.tasks.length+data.people.length>0);
+  check(allowEmpty||data.tasks.length+data.people.length>0);
 }
 function payroll(data,body,now){
   keys(body,['action','items','rate']);

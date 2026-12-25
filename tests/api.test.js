@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import worker from '../api/index.js';
 
@@ -9,7 +9,16 @@ const origin='https://test.invalid';
 const person={name:'Sample',student_number:'X1',email:'test@example.org'};
 function setup(){
   const db=new DatabaseSync(':memory:');
-  db.exec(readFileSync('drizzle/0000_workspace.sql','utf8'));
+  for(const file of readdirSync('drizzle').filter(s=>s.endsWith('.sql')).sort())db.exec(readFileSync('drizzle/'+file,'utf8'));
+  const files=new Map(),pending=[];
+  const ctx={waitUntil:task=>pending.push(task)};
+  const BUCKET={
+    head:key=>files.get(key),
+    get:key=>files.get(key),
+    put(key,raw,meta){files.set(key,{key,...meta,uploaded:new Date(),text:async()=>raw});},
+    list:()=>({objects:[...files.values()]}),
+    delete:keys=>keys.forEach(key=>files.delete(key))
+  };
   const DB={
     prepare(sql){
       const q=db.prepare(sql);
@@ -31,16 +40,16 @@ function setup(){
   const request=(path,method='GET',body,extra={})=>worker.fetch(new Request(origin+'/api/'+path,{
     method,body,headers:{origin,'content-type':'application/json','sec-fetch-site':'same-origin',
       'oai-authenticated-user-id':'user1','oai-authenticated-user-email':'920418jimmy@gmail.com',...extra}
-  }),{DB});
-  async function ticket(path,body,method='POST',key=crypto.randomUUID()){
+  }),{DB,BUCKET},ctx);
+  async function ticket(path,body,method='POST',key=crypto.randomUUID(),identity={}){
     const raw=JSON.stringify(body);
     const hash=createHash('sha256').update(JSON.stringify([method,'/api/'+path,key,raw])).digest('hex');
-    const {token}=await (await request('token','POST',JSON.stringify(hash))).json();
-    return (value=raw,headers={})=>request(path,method,value,{'idempotency-key':key,'x-csrf-token':token,...headers});
+    const {token}=await (await request('token','POST',JSON.stringify(hash),identity)).json();
+    return (value=raw,headers={})=>request(path,method,value,{'idempotency-key':key,'x-csrf-token':token,...identity,...headers});
   }
   const write=async(...args)=>(await (await ticket(...args))()).status;
   const read=async()=> (await request('workspace')).json();
-  return {db,request,ticket,write,read};
+  return {db,request,ticket,write,read,files,BUCKET,flush:()=>Promise.all(pending)};
 }
 test('missing identity, allowlist, binding, hidden logs, no-store',async()=>{
   const {request,db}=setup();
@@ -115,4 +124,88 @@ test('two concurrent writes cannot overwrite a committed version',async()=>{
   const results=await Promise.all(send.map(fn=>fn()));
   assert.deepEqual(results.map(res=>res.status).sort(),[200,409]);
   assert.equal((await read()).people[0].version,'2');
+});
+test('payroll rolls back with audit failure and can retry with the same key',async()=>{
+  const {db,write,read}=setup();
+  await write('annotators',person);
+  await write('tasks',{batch:'T',rank:'001',quantity:2,annotator_id:'1',started_at:'2025-01-01',deadline:'2030-01-01'});
+  await write('tasks/2/transitions',{status:'review',version:'1',review_hours:3});
+  await write('tasks/2/transitions',{status:'done',version:'2'});
+  const pay={action:'pay',items:[{id:'2',version:'3'}],rate:'125'};
+  const key=crypto.randomUUID();
+  db.exec("CREATE TRIGGER fail_log BEFORE INSERT ON audit WHEN NEW.operation='POST /api/payroll' AND NEW.status=200 BEGIN SELECT RAISE(ABORT,'audit offline'); END;");
+  assert.equal(await write('payroll',pay,'POST',key),500);
+  assert.equal((await read()).tasks[0].paid_at,null);
+  assert.equal(db.prepare('SELECT count(*) n FROM receipts WHERE request_key=?').get(key).n,0);
+  db.exec('DROP TRIGGER fail_log');
+  assert.equal(await write('payroll',pay,'POST',key),200);
+  assert.equal((await read()).tasks[0].paid_rate,'125');
+  assert.equal(db.prepare("SELECT count(*) n FROM audit WHERE operation='POST /api/payroll' AND status=200").get().n,1);
+});
+test('backup, restore, stale clients, rollback snapshot and integrity',async()=>{
+  const {write,read,request,files,ticket,flush}=setup();
+  await write('annotators',person);
+  await flush();
+  const [item]=await (await request('backups')).json();
+  const get=async key=>request('backup','GET',undefined,{'x-backup-key':key});
+  const data=await (await get(item.key)).json();
+  assert.deepEqual(data.people,(await read()).people);
+  await write('annotators/1',{version:'1',name:'changed'},'PATCH');
+  const restore={data,revision:1,confirm:'RESTORE'};
+  assert.equal(await write('restore',restore),409);
+  restore.revision=2;
+  assert.equal(await write('restore',restore),200);
+  await flush();
+  assert.deepEqual(await (await request('backup')).json(),data);
+  const undo=(await (await request('backups')).json()).find(r=>r.type==='before-restore');
+  assert.equal((await (await get(undo.key)).json()).people[0].name,'changed');
+  const update={version:'1',name:'new'};
+  assert.equal(await write('annotators/1',update,'PATCH'),409);
+  const send=await ticket('annotators/1',update,'PATCH');
+  assert.equal((await send(undefined,{'x-workspace-revision':'3'})).status,200);
+  files.get(item.key).text=async()=>'{}';
+  assert.equal((await get(item.key)).status,422);
+  assert.equal((await get('../other')).status,404);
+  assert.equal((await request('backup','GET',undefined,{'oai-authenticated-user-id':'other'})).status,403);
+});
+test('restore is blocked if there is no verified pre-restore snapshot',async()=>{
+  const {write,read,BUCKET,flush}=setup();
+  await write('annotators',person);
+  await flush();
+  BUCKET.get=async()=>null;
+  assert.equal(await write('restore',{data:{tasks:[],people:[]},revision:1,confirm:'RESTORE'}),503);
+  assert.equal((await read()).people.length,1);
+});
+test('restore chunks large row sets within one transaction',async()=>{
+  const {write,read}=setup();
+  const now=new Date().toISOString();
+  const people=Array.from({length:6200},(_,i)=>({...person,id:String(i+1),student_number:String(i),name:'測'.repeat(40),version:'1',enabled:true,created_at:now,updated_at:now}));
+  assert.ok(Buffer.byteLength(JSON.stringify(people))>1500000);
+  assert.equal(await write('restore',{revision:0,confirm:'RESTORE',data:{people,tasks:[]}}),200);
+  assert.equal((await read()).people.length,people.length);
+});
+test('legacy PostgreSQL export round trip with returned task and paid time entries',async()=>{
+  const sample=JSON.parse(readFileSync('tests/legacy-synthetic.json','utf8'));
+  const {write,read,request}=setup();
+  assert.equal(await write('import',sample),200);
+  const snapshot=await (await request('backup')).json();
+  assert.deepEqual(snapshot,sample);
+  const state=await read();
+  assert.equal(state.tasks[1].returned_from_review,true);
+  assert.equal(state.tasks[0].paid_rate,'200.30');
+  assert.equal(state.tasks[0].total_hours*60,90);
+  const fresh=setup();
+  assert.equal(await fresh.write('restore',{revision:0,confirm:'RESTORE',data:snapshot}),200);
+  assert.deepEqual(await (await fresh.request('backup')).json(),sample);
+});
+test('two workspace admins bind independently, share records and cannot exchange tickets',async()=>{
+  const {request,ticket,read}=setup();
+  await read();
+  const second={'oai-authenticated-user-id':'user2','oai-authenticated-user-email':'t114598016@ntut.org.tw'};
+  assert.equal((await request('workspace','GET',undefined,second)).status,200);
+  const send=await ticket('annotators',person,'POST',crypto.randomUUID(),second);
+  assert.equal((await send(undefined,{'oai-authenticated-user-id':'user1','oai-authenticated-user-email':'920418jimmy@gmail.com'})).status,403);
+  assert.equal((await send()).status,200);
+  assert.equal((await read()).people.length,1);
+  assert.equal((await request('workspace','GET',undefined,{...second,'oai-authenticated-user-id':'user3'})).status,403);
 });

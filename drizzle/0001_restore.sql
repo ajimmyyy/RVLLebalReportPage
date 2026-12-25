@@ -1,0 +1,1 @@
+ALTER TABLE revisions ADD COLUMN restored_at INTEGER NOT NULL DEFAULT 0;

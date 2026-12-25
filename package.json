@@ -1,8 +1,20 @@
 {
-  "name":"rvl-labelflow-sites",
-  "private":true,
-  "type":"module",
-  "scripts":{"build":"tsc -p web && node build.mjs","test":"node --test --test-isolation=none tests/*.test.js"},
-  "dependencies":{"react":"^19.2.0","react-dom":"^19.2.0"},
-  "devDependencies":{"@types/react":"^19.2.0","@types/react-dom":"^19.2.0","typescript":"^5.9.3","esbuild":"^0.27.0"}
+  "name": "rvl-labelflow-sites",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p web && node build.mjs",
+    "test": "node --test --test-isolation=none tests/*.test.js"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.27.0",
+    "jsdom": "^27.4.0",
+    "typescript": "^5.9.3"
+  }
 }

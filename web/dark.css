@@ -250,3 +250,8 @@ tr[data-task-row],tr[data-person-row]{cursor:pointer}
   .calendar-preview,.calendar-count{display:none}
   .sidebar nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+.backups{width:min(32rem,94vw);padding:1.5rem;max-height:90dvh;overflow:auto}
+.backups .field,.backups p,.backups input[type=file]{margin-block:1rem;line-height:1.6}
+.backups input,.backups select{width:100%;max-width:100%}
+.backups p{font-size:0.9375rem}

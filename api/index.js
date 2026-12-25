@@ -1,4 +1,5 @@
-import {admins, ApiError, fail, mutate} from './store.js';
+import {catalog,checkpoint,digest,maxBytes,retrieve} from './backup.js';
+import {admins, ApiError, fail, mutate, keys, validateImport} from './store.js';
 
 const headers={
   'Cache-Control':'private, no-store, max-age=0',
@@ -9,11 +10,6 @@ const headers={
   'Permissions-Policy':'camera=(), microphone=(), geolocation=()',
 };
 const json=(data,status=200)=>Response.json(data,{status,headers});
-const encoder=new TextEncoder();
-async function digest(value){
-  const bytes=await crypto.subtle.digest('SHA-256',encoder.encode(value));
-  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
-}
 async function read(req,max){
   if(req.headers.get('content-type')!=='application/json'||!req.body)fail(415,'請提供 JSON');
   const reader=req.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
@@ -54,22 +50,48 @@ async function authorize(req,db,actor,email){
     ...['tickets','limits','receipts'].map(t=>statement(db,'DELETE FROM '+t+' WHERE until_ms<=?',now)),
     statement(db,'DELETE FROM audit WHERE at_ms<?',now-30*86400000)
   ]);
+  return hits===1;
 }
 async function snapshot(db){
   const [meta,rows]=await db.batch([
-    db.prepare('SELECT revision FROM revisions'),
+    db.prepare('SELECT revision,restored_at FROM revisions'),
     db.prepare('SELECT kind,data FROM records ORDER BY length(id),id')
   ]);
   const data={tasks:[],people:[]};
   for(const row of rows.results)data[row.kind].push(JSON.parse(row.data));
-  return {revision:meta.results[0]?.revision??0,data};
+  return {restored:meta.results[0]?.restored_at??0,revision:meta.results[0]?.revision??0,data};
 }
-async function api(req,db,actor,path){
+function audit(db,actor,path,method,status){
+  const route=/^\/api\/(workspace|token|payroll|import|restore|backups?|(?:tasks|annotators)(?:\/\d+(?:\/transitions)?)?)$/.test(path)?path.replace(/\d+/g,':id'):'unknown';
+  return statement(db,'INSERT INTO audit VALUES(?,?,?,?)',Date.now(),actor,method+' '+route,status);
+}
+function persistRows(writes,db,kind,rows){
+  let chunk=[],size=0;
+  function flush(){
+    if(chunk.length)writes.push(statement(db,`INSERT OR REPLACE INTO records
+      SELECT ?,json_extract(value,'$.id'),value FROM json_each(?)`,kind,JSON.stringify(chunk)));
+    chunk=[];size=0;
+  }
+  for(const row of rows){
+    const bytes=new TextEncoder().encode(JSON.stringify(row)).length+1;
+    if(bytes>1500000)fail(413,'單筆資料過大');
+    if(bytes+size>1500000)flush();
+    chunk.push(row);size+=bytes;
+  }
+  flush();
+}
+async function api(req,db,actor,path,bucket,ctx,first){
   const {method}=req;
+  if(method==='GET'&&path==='/api/backups')return json(await catalog(bucket));
+  if(method==='GET'&&path==='/api/backup') {
+    const key=req.headers.get('x-backup-key');
+    return json(key?await retrieve(bucket,key):(await snapshot(db)).data);
+  }
   if(method==='GET'&&path==='/api/workspace'){
-    const {data,revision}=await snapshot(db);
-    for(const t of data.tasks)t.returned_from_review=!!t.returned_on&&['active','review'].includes(t.status);
-    return json({...data,canImport:revision===0});
+    const {data,revision,restored}=await snapshot(db);
+    if(first&&revision)ctx.waitUntil(checkpoint(bucket,{data,revision}).then(()=>catalog(bucket)).catch(()=>console.error('Snapshot maintenance failed')));
+    const tasks=data.tasks.map(t=>({...t,returned_from_review:!!t.returned_on&&['active','review'].includes(t.status)}));
+    return json({...data,tasks,revision,restored,canImport:revision===0});
   }
   if(method==='POST'&&path==='/api/token'){
     const {body}=await read(req,128);
@@ -84,7 +106,7 @@ async function api(req,db,actor,path){
   const ticket=await statement(db,'DELETE FROM tickets WHERE token=? AND subject=? AND until_ms>? RETURNING fingerprint',
     await digest(token),actor,Date.now()).first();
   if(!ticket)fail(403,'請求已失效');
-  const {raw,body}=await read(req,path==='/api/import'?1500000:65536);
+  const {raw,body}=await read(req,path==='/api/restore'?maxBytes+512:path==='/api/import'?1500000:65536);
   const fingerprint=await digest(JSON.stringify([method,path,key,raw]));
   if(ticket.fingerprint!==fingerprint||!/^[-a-f0-9]{36}$/.test(key))fail(403,'請求驗證失敗');
   const receipt=await statement(db,'SELECT fingerprint FROM receipts WHERE subject=? AND request_key=?',actor,key).first();
@@ -92,13 +114,36 @@ async function api(req,db,actor,path){
     if(receipt.fingerprint!==fingerprint)fail(409,'請求識別碼重複');
     return json({ok:true});
   }
-  const {data,revision}=await snapshot(db);
+  const state=await snapshot(db);
+  const {revision,restored}=state;
+  const restore=method==='POST'&&path==='/api/restore';
+  let data=state.data;
   const before=new Map(Object.entries(data).flatMap(([kind,rows])=>rows.map(r=>[kind+'/'+r.id,r.version])));
-  mutate(data,method,path,body,revision);
-  // A failed revision check aborts the entire D1 batch, including payroll and the receipt.
-  const writes=[statement(db,`INSERT INTO revisions VALUES(1,?) ON CONFLICT(id) DO UPDATE
-    SET revision=CASE WHEN revision=? THEN revision+1 ELSE 0 END`,revision===0?Object.values(data).flat().reduce((n,row)=>Math.max(n,+row.id),1):1,revision),
-    statement(db,'INSERT INTO receipts VALUES(?,?,?,?)',actor,key,fingerprint,Date.now()+86400000)];
+  if(restore){
+    keys(body,['revision','data','confirm']);
+    if(body.confirm!=='RESTORE'||body.revision!==revision)fail(409,'資料已更新，請重新預覽');
+    validateImport(body.data,true);
+    data=body.data;
+    await checkpoint(bucket,state,'before-restore');
+  }else{
+    if(restored){
+      const seen=Number(req.headers.get('x-workspace-revision'));
+      if(!Number.isSafeInteger(seen)||seen<restored||seen>revision)fail(409,'工作空間已還原，請重新整理');
+    }
+    mutate(data,method,path,body,revision);
+  }
+  // Bound every committed workspace so a downloaded snapshot remains restorable.
+  if(new TextEncoder().encode(JSON.stringify(data)).length>maxBytes)fail(413,'工作空間超過 8 MiB，請先封存資料');
+  const next=Math.max(revision+1,...Object.values(data).map(rows=>rows.reduce((n,row)=>Math.max(n,+row.id),0)));
+  if(!Number.isSafeInteger(next))fail(422,'版本超出範圍');
+  const writes=[statement(db,`INSERT INTO revisions(id,revision,restored_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE
+    SET revision=CASE WHEN revision=? THEN excluded.revision ELSE 0 END, restored_at=excluded.restored_at`,next,restore?next:restored,revision),
+    statement(db,'INSERT INTO receipts VALUES(?,?,?,?)',actor,key,fingerprint,Date.now()+86400000),
+    audit(db,actor,path,method,200)];
+  if(restore){
+    writes.push(db.prepare('DELETE FROM records'));
+    before.clear();
+  }
   for(const [kind,rows] of Object.entries(data)){
     const changed=[];
     for(const row of rows){
@@ -106,8 +151,7 @@ async function api(req,db,actor,path){
       if(before.get(name)!==row.version)changed.push(row);
       before.delete(name);
     }
-    if(changed.length)writes.push(statement(db,`INSERT OR REPLACE INTO records
-      SELECT ?,json_extract(value,'$.id'),value FROM json_each(?)`,kind,JSON.stringify(changed)));
+    persistRows(writes,db,kind,changed);
   }
   for(const name of before.keys())writes.push(statement(db,'DELETE FROM records WHERE kind=? AND id=?',...name.split('/')));
   try{await db.batch(writes);}
@@ -115,10 +159,12 @@ async function api(req,db,actor,path){
     if(/CHECK constraint|UNIQUE constraint/.test(error.message))fail(409,'資料已更新，請重試');
     throw error;
   }
-  return json({ok:true});
+  // Only committed revisions are eligible for automatic snapshots.
+  ctx.waitUntil(checkpoint(bucket,{data,revision:next}).then(()=>catalog(bucket)).catch(()=>console.error('Automatic backup failed')));
+  return null;
 }
 export default {
-  async fetch(req,{DB}){
+  async fetch(req,{DB,BUCKET},ctx){
     const url=new URL(req.url),path=url.pathname;
     if(!path.startsWith('/api/')){
       const types={'/':'text/html','/main.js':'text/javascript','/main.css':'text/css'};
@@ -130,15 +176,15 @@ export default {
     const actor=await digest(id?'user:'+id:'anonymous:'+(req.headers.get('cf-connecting-ip')||''));
     let response;
     try{
-      await authorize(req,DB,actor,email);
+      const first=await authorize(req,DB,actor,email);
       if(url.search)fail(400,'不支援查詢參數');
-      response=await api(req,DB,actor,path);
+      response=await api(req,DB,actor,path,BUCKET,ctx,first);
+      if(!response)return json({ok:true});
     }catch(error){
       response=error instanceof ApiError?json({error:error.message},error.status):json({error:'服務暫時無法使用'},500);
     }
-    const route=/^\/api\/(workspace|token|payroll|import|(?:tasks|annotators)(?:\/\d+(?:\/transitions)?)?)$/.test(path)?path.replace(/\d+/g,':id'):'unknown';
     try{
-      await statement(DB,'INSERT INTO audit VALUES(?,?,?,?)',Date.now(),actor,req.method+' '+route,response.status).run();
+      await audit(DB,actor,path,req.method,response.status).run();
     }catch{return json({error:'服務暫時無法使用'},503);}
     return response;
   }
