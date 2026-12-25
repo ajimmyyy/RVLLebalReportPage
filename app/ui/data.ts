@@ -1,3 +1,4 @@
+import {intentFor} from '../../lib/request-proof.js';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import type {Admin, Kind, Snapshot, Status} from './model';
 
@@ -7,7 +8,9 @@ class ApiError extends Error {
   constructor(readonly status:number, message:string){super(message);}
 }
 async function request<T>(url:string, init?:RequestInit):Promise<T>{
-  const response=await fetch(url,{cache:'no-store',...init});
+  const headers=new Headers(init?.headers);
+  headers.set('X-RVL-Client','workspace');
+  const response=await fetch(url,{...init,headers,cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error'});
   if(response.ok && response.status===204)return undefined as T;
   const body=await response.json().catch(()=>null);
   if(!response.ok)throw new ApiError(response.status,(body as {error?:string}|null)?.error??'請求失敗');
@@ -44,6 +47,7 @@ export function useWorkspace(notify:(text:string)=>void){
   useEffect(()=>{
     if(!admin)return;
 
+    const headers={'X-RVL-Actor':admin.id};
     let closed=false, running=false, queued=false, revision=0;
     let retry:number|undefined;
     async function refresh(){
@@ -56,7 +60,7 @@ export function useWorkspace(notify:(text:string)=>void){
           queued=false;
           const version=revision;
           const [tasks,people]=await Promise.all([
-            request<Snapshot['tasks']>('/api/tasks'),request<Snapshot['people']>('/api/annotators')
+            request<Snapshot['tasks']>('/api/tasks',{headers}),request<Snapshot['people']>('/api/annotators',{headers})
           ]);
           if(!closed && revision===version){
             setData({tasks,people});setLoaded(true);online.current=true;setConnection('● 已連線');
@@ -66,7 +70,11 @@ export function useWorkspace(notify:(text:string)=>void){
         if(closed)return;
         online.current=false;
         if(error instanceof ApiError&&[401,403].includes(error.status))clear(true);
-        else{setConnection('同步中斷 · 重試中');retry=window.setTimeout(refresh,3000);}
+        else{
+          const limited=error instanceof ApiError&&error.status===429;
+          setConnection(limited?error.message:'同步中斷 · 重試中');
+          retry=window.setTimeout(refresh,limited?60000:3000);
+        }
       }finally{running=false;}
     }
     reload.current=()=>{revision++;void refresh();};
@@ -78,7 +86,7 @@ export function useWorkspace(notify:(text:string)=>void){
     return ()=>{closed=true;online.current=false;reload.current=()=>{};window.clearTimeout(retry);window.clearInterval(timer);document.removeEventListener('visibilitychange',lock);document.body.style.visibility='';};
   },[admin,clear]);
   async function write(kind:Kind|'payroll',method:string,id:string|null,values:Record<string,unknown>,target?:Status,draftKey?:string){
-    if(!online.current)throw new Error('連線恢復後才能儲存。');
+    if(!admin||!online.current)throw new Error('連線恢復後才能儲存。');
     if(busy.current)throw new Error('正在儲存，請稍候。');
     const path='/api/'+resource(kind)+(id?'/'+id:'')+(target?'/transitions':'');
     const body=JSON.stringify(values);
@@ -89,12 +97,18 @@ export function useWorkspace(notify:(text:string)=>void){
     const activeEpoch=epoch.current;
     busy.current=true;setSaving(true);
     try{
-      await request(path,{method,headers:{'Content-Type':'application/json','Idempotency-Key':key},body});
+      const headers={'Content-Type':'application/json','X-RVL-Actor':admin.id};
+      const intent=await intentFor(method,path,key,body);
+      const {proof}=await request<{proof:string}>('/api/intent',{
+        method:'POST',headers:{...headers,'X-RVL-Intent':intent}
+      });
+      if(epoch.current!==activeEpoch)throw new Error('登入狀態已變更');
+      await request(path,{method,headers:{...headers,'Idempotency-Key':key,'X-CSRF-Token':proof},body});
       if(epoch.current!==activeEpoch)throw new Error('登入狀態已變更，請重新確認資料。');
       retries.current.delete(signature);reload.current();
     }catch(error){
       if(epoch.current===activeEpoch && error instanceof ApiError){
-        retries.current.delete(signature);
+        if(error.status<500&&error.status!==429)retries.current.delete(signature);
         if([401,403].includes(error.status))clear(true);
         if(error.status===409)reload.current();
       }

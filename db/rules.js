@@ -17,7 +17,7 @@ function validTimeEntries(value) {
   let total=0;
   const validPart=part=>typeof part==='string'&&/^\d*$/.test(part)&&Number.isSafeInteger(Number(part));
   for(const row of value){
-    if(!row||!Number.isSafeInteger(row.id)||row.id<0||ids.has(row.id)||
+    if(!row||Object.keys(row).some(k=>!['id','hours','minutes'].includes(k))||!Number.isSafeInteger(row.id)||row.id<0||ids.has(row.id)||
       !validPart(row.hours)||!validPart(row.minutes)||Number(row.minutes)>59)return false;
     ids.add(row.id);
     total+=Number(row.hours)*60+Number(row.minutes);
@@ -26,6 +26,9 @@ function validTimeEntries(value) {
 }
 
 function validate(fields, task) {
+  for(const [key,max] of Object.entries({name:40,student_number:40,email:150,batch:100})){
+    if(key in fields&&(typeof fields[key]!=='string'||fields[key].length>max||/[\x00-\x1f\x7f]/.test(fields[key])))fail(422,'文字欄位格式或長度無效');
+  }
   if (fields.deadline != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.deadline)) fail(422,'Deadline 請填 YYYY-MM-DD 日期');
   if (fields.started_at != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.started_at)) fail(422,'開始標註日期請填 YYYY-MM-DD');
   if (fields.completed_at != null && !/^\d{4}-\d{2}-\d{2}$/.test(fields.completed_at)) fail(422,'完成日期請填 YYYY-MM-DD');
@@ -55,7 +58,7 @@ export function change(table,id,transition,body,rows,admins,newId,now){
   const allowed = task ? taskFields : personFields;
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400,'請提供 JSON 物件');
   const {version, reason, status, ...fields} = body;
-  if (reason !== undefined && typeof reason !== 'string') fail(422,'原因須為文字');
+  if (reason !== undefined && (typeof reason !== 'string'||reason.length>200)) fail(422,'原因須為文字');
   if ((!transition && status !== undefined) || Object.keys(fields).some(k=>!allowed.has(k))) fail(422,'含有不可修改的欄位');
   if (id && !/^[1-9][0-9]*$/.test(String(version))) fail(422,'必須提供讀取時的 version');
   if (id && !transition && !Object.keys(fields).length) fail(422,'請提供修改欄位');
@@ -113,12 +116,13 @@ export function change(table,id,transition,body,rows,admins,newId,now){
 }
 export function payroll(body,records,now){
   const {action, items, rate} = body ?? {};
+  if(Object.keys(body).some(k=>!['action','items','rate'].includes(k)))fail(422,'核銷欄位無效');
   const pay = action === 'pay';
   if (!pay && action !== 'reverse') fail(422,'核銷操作無效');
   if (pay && (typeof rate !== 'string' || !/^\d{1,8}(\.\d{1,2})?$/.test(rate) || Number(rate)<=0))
     fail(422,'請輸入正時薪，最多兩位小數');
   const validId = value => typeof value==='string' && /^[1-9]\d{0,18}$/.test(value);
-  if (!Array.isArray(items) || !items.length || items.some(row=>!validId(row?.id)||!validId(row.version))
+  if (!Array.isArray(items) || !items.length || items.some(row=>!validId(row?.id)||Object.keys(row).some(k=>!['id','version'].includes(k))||!validId(row.version))
       || new Set(items.map(row=>row.id)).size!==items.length) fail(422,'請選擇有效且不重複的資料');
 
   return items.map(({id,version})=>{

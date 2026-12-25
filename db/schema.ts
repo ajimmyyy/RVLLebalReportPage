@@ -6,3 +6,11 @@ export const audit=sqliteTable('audit',{
  id:integer().primaryKey({autoIncrement:true}),at:integer().notNull(),actor:text().notNull(),
  action:text().notNull(),target:text().notNull(),code:integer().notNull()
 },t=>[index('audit_time').on(t.at)]);
+
+// One row per actor and operation class, reset atomically each minute.
+export const limits=sqliteTable('request_limits',{
+ scope:text().primaryKey(),minute:integer().notNull(),hits:integer().notNull()
+});
+export const intents=sqliteTable('write_intents',{
+ hash:text().primaryKey(),expires:integer().notNull()
+},t=>[index('intent_expiry').on(t.expires)]);

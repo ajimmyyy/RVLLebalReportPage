@@ -36,6 +36,7 @@ export default function App({signIn,signOut}:{signIn:string;signOut:string}){
   const [assignee,setAssignee]=useState('');
   const [stage,setStage]=useState('');
   const [editor,setEditor]=useState<EditorState|null>(null);
+  useEffect(()=>{if(!admin){setEditor(null);setSearch('');setAssignee('');setStage('');}},[admin]);
   const [date,setDate]=useState(today);
   useEffect(()=>{
     const navigate=()=>{setPage(currentPage());setSearch('');setAssignee('');setStage('');};

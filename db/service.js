@@ -1,10 +1,9 @@
 import {change,payroll,fail} from './rules.js';
 
-async function digest(value){
- const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
- return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
-}
-const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin'};
+import {digest} from '../lib/request-proof.js';
+import {checkOrigin,throttle,issue,consume} from './protection.js';
+
+const headers={'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Frame-Options':'DENY','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin'};
 const response=(data,status=200)=>Response.json(data,{status,headers});
 
 export async function handle(req,db,config,user){
@@ -17,11 +16,23 @@ export async function handle(req,db,config,user){
  let action='存取',target='工作台';
  const log=code=>sql('INSERT INTO audit(at,actor,action,target,code) VALUES(?,?,?,?,?)',now,actor,action,target,code);
  try{
+  const path=url.pathname;
+  const eligible=!!user?.userId&&!!email&&allowed.has(email);
+  const kind=!eligible?'denied':method==='GET'?'read':path==='/api/intent'?'issue':
+    method==='DELETE'||path==='/api/payroll'?'sensitive':'write';
+  const quota=await throttle(sql,eligible?actor:'guest',kind,now);
+  if(quota.limited){
+    if(quota.first)await log(429).run();
+    const seconds=60-Math.floor(now/1000)%60;
+    return Response.json({error:'操作過於頻繁，請於 '+seconds+' 秒後重試'},{
+      status:429,headers:{...headers,'Retry-After':String(seconds)}});
+  }
   if(!user?.userId||!email)fail(401,'請登入');
   if(!allowed.has(email))fail(403,'無存取權');
-  await sql('INSERT OR IGNORE INTO admins(email,uid) VALUES(?,?)',email,user.userId).run();
+  checkOrigin(req,url);
+  if(path!=='/api/session'&&req.headers.get('x-rvl-actor')!==actor)fail(403,'登入帳號已變更，請重新整理');
+  if(method==='GET'&&path==='/api/session')await sql('INSERT OR IGNORE INTO admins(email,uid) VALUES(?,?)',email,user.userId).run();
   if(!await sql('SELECT 1 FROM admins WHERE email=? AND uid=?',email,user.userId).first())fail(403,'無存取權');
-  const path=url.pathname;
   if(method==='GET'){
     let data;
     if(path==='/api/session'){
@@ -40,7 +51,7 @@ export async function handle(req,db,config,user){
     await db.batch([log(200),sql('DELETE FROM audit WHERE at<?',cutoff)]);
     return response(data);
   }
-  if(req.headers.get('origin')!==url.origin||req.headers.get('content-type')?.split(';')[0]!=='application/json')fail(403,'請使用本站表單');
+  if(method==='POST'&&path==='/api/intent')return response(await issue(req,sql,db,user.userId,now));
   const key=req.headers.get('idempotency-key');
   if(!/^[a-z0-9-]{8,100}$/i.test(key||''))fail(400,'請求識別碼無效');
   const match=/^\/api\/(tasks|annotators|payroll)(?:\/([1-9]\d{0,18})(\/transitions)?)?$/.exec(path);
@@ -49,6 +60,7 @@ export async function handle(req,db,config,user){
   if((transition&&table!=='tasks')||(table==='payroll'&&id)||
     !(id&&!transition?['PATCH','DELETE']:['POST']).includes(method))fail(405,'操作無效');
   if(!req.body||Number(req.headers.get('content-length'))>65536)fail(413,'請求大小無效');
+  if(!req.headers.has('x-csrf-token'))fail(403,'缺少操作驗證');
   const reader=req.body.getReader(),decoder=new TextDecoder();
   let raw='',size=0;
   while(true){
@@ -57,9 +69,12 @@ export async function handle(req,db,config,user){
     if((size+=value.length)>65536)fail(413,'請求過大');
     raw+=decoder.decode(value,{stream:true});
   }
+  raw+=decoder.decode();
+  await consume(req,sql,user.userId,path,key,raw);
   let body;
-  try{body=JSON.parse(raw+decoder.decode())}catch{fail(400,'格式錯誤')}
+  try{body=JSON.parse(raw)}catch{fail(400,'格式錯誤')}
   if(!body||Array.isArray(body)||typeof body!=='object')fail(400,'格式錯誤');
+  if(method==='DELETE'&&Object.keys(body).some(k=>k!=='version'))fail(422,'刪除欄位無效');
   action=table==='payroll'?(body.action==='pay'?'核銷':'撤銷核銷'):transition?'轉換狀態':({DELETE:'刪除',PATCH:'修改',POST:'新增'})[method];
   target=table+(id?'/'+id:'');
   const token=actor+'/'+key, fingerprint=await digest(JSON.stringify([method,path,raw]));
