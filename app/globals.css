@@ -1,0 +1,8 @@
+.gate{min-height:100dvh;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at top,#253335,transparent 65%),#111415}
+.gate article{max-width:450px;padding:clamp(24px,5vw,46px);background:#1c2021;border:1px solid #384445;border-radius:22px;box-shadow:0 28px 80px #0005}
+.gate .brand{margin:0 0 44px;font-size:20px;color:white}
+.gate .brand-mark,.gate a.button.primary{background:#a1e7cf;color:#14201d;border:0}
+.gate h1{font-size:clamp(21px,5vw,27px)}
+.gate p{line-height:1.8;color:#c0cbcb;font-size:16px}
+.gate a.button{display:flex;justify-content:center;text-decoration:none;margin:30px 0 22px;height:48px;font-size:16px}
+.gate small{font-size:13px;color:#bfc9c9}

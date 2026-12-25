@@ -1,0 +1,39 @@
+.payroll .page-heading,.pay-controls,.pay-bar,.pay-tabs,.pay-group button{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.payroll .page-heading{margin-bottom:18px}
+.pay-controls,.pay-bar{font-size:13px;color:var(--muted)}
+.pay-controls input{background:#202020;border:1px solid #494949;border-radius:7px;width:110px;padding:10px;color:var(--ink)}
+.payroll [role=alert]{color:#ffb1ac;font-size:13px}
+.pay-bar{justify-content:space-between;margin:18px 0}
+.pay-bar strong{color:var(--ink);font-size:16px}
+.pay-tabs{gap:3px;background:#222;padding:4px;border-radius:9px}
+.pay-tabs button,.pay-group button{border:0;background:none;color:inherit;font-size:14px}
+.pay-tabs button{padding:9px 14px;border-radius:6px}
+.pay-tabs span{margin-left:6px;font-size:12px}
+.pay-tabs [aria-pressed=true]{background:#414141;color:white}
+.payroll table{font-variant-numeric:tabular-nums}
+.payroll th{font-size:12px}
+.payroll input[type=checkbox]{width:16px;height:16px;cursor:pointer}
+.pay-group{cursor:pointer}
+.pay-group button{color:var(--ink);padding:0;flex-wrap:nowrap}
+.pay-detail{background:#191919}
+.pay-detail td{padding-block:11px}
+.pay-detail td:nth-child(2){padding-left:48px}
+.payroll dialog{width:min(800px,calc(100vw - 32px))}
+.payroll dialog p{font-size:13px}
+.payroll dialog .table-shell{max-height:46vh}
+.payroll dialog th{position:sticky;top:0}
+.payroll .dialog-footer{justify-content:flex-end}
+@media(max-width:800px){.sidebar nav{overflow-x:auto}.sidebar nav a{white-space:nowrap}}
+
+html:has(.payroll){scrollbar-gutter:stable}
+.pay-table{table-layout:fixed;min-width:810px}
+.pay-table:has(.pay-actions){min-width:1090px}
+.pay-check{width:56px}
+.pay-date{width:130px}
+.pay-hours{width:155px}
+.pay-rate{width:122px}
+.pay-amount{width:145px}
+.pay-actions{width:280px}
+.pay-table td,.pay-group button{white-space:normal;overflow-wrap:anywhere}
+.pay-group button{max-width:100%;text-align:left}
+.pay-group .avatar{flex-shrink:0}
