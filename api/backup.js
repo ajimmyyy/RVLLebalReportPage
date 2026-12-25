@@ -55,13 +55,13 @@ export async function checkpoint(bucket,{data,revision},type='daily'){
     if(!saved||await digest(await saved.text())!==hash)fail(503,'還原前備份驗證失敗');
   }
 }
-export async function retrieve(bucket,key){
+export async function retrieve(bucket,key,admins){
   if(!pattern.test(key))fail(404,'找不到備份');
   const file=await bucket.get(key);
   if(!file)fail(404,'找不到備份');
   const raw=await file.text();
   if(await digest(raw)!==file.customMetadata?.sha256)fail(422,'備份完整性驗證失敗');
   const data=JSON.parse(raw);
-  validateImport(data,true);
+  validateImport(data,admins,true);
   return data;
 }

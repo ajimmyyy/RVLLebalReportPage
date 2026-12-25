@@ -7,7 +7,7 @@ import worker from '../api/index.js';
 
 const origin='https://test.invalid';
 const person={name:'Sample',student_number:'X1',email:'test@example.org'};
-function setup(){
+function setup(env={ADMIN_EMAILS:'owner@example.org, SECOND@example.org \nthird@example.org'}){
   const db=new DatabaseSync(':memory:');
   for(const file of readdirSync('drizzle').filter(s=>s.endsWith('.sql')).sort())db.exec(readFileSync('drizzle/'+file,'utf8'));
   const files=new Map(),pending=[];
@@ -39,8 +39,8 @@ function setup(){
   };
   const request=(path,method='GET',body,extra={})=>worker.fetch(new Request(origin+'/api/'+path,{
     method,body,headers:{origin,'content-type':'application/json','sec-fetch-site':'same-origin',
-      'oai-authenticated-user-id':'user1','oai-authenticated-user-email':'920418jimmy@gmail.com',...extra}
-  }),{DB,BUCKET},ctx);
+      'oai-authenticated-user-id':'user1','oai-authenticated-user-email':'owner@example.org',...extra}
+  }),{DB,BUCKET,...env},ctx);
   async function ticket(path,body,method='POST',key=crypto.randomUUID(),identity={}){
     const raw=JSON.stringify(body);
     const hash=createHash('sha256').update(JSON.stringify([method,'/api/'+path,key,raw])).digest('hex');
@@ -51,6 +51,13 @@ function setup(){
   const read=async()=> (await request('workspace')).json();
   return {db,request,ticket,write,read,files,BUCKET,flush:()=>Promise.all(pending)};
 }
+test('admin access requires runtime configuration and excludes admins from annotators',async()=>{
+  for(const env of [{},{ADMIN_EMAILS:' , '},{ADMIN_EMAILS:'other@example.org'}]){
+    assert.equal((await setup(env).request('workspace')).status,403);
+  }
+  const {write}=setup();
+  assert.equal(await write('annotators',{...person,email:'Third@example.org'}),422);
+});
 test('missing identity, allowlist, binding, hidden logs, no-store',async()=>{
   const {request,db}=setup();
   const get=headers=>request('workspace','GET',undefined,headers);
@@ -198,13 +205,14 @@ test('legacy PostgreSQL export round trip with returned task and paid time entri
   assert.equal(await fresh.write('restore',{revision:0,confirm:'RESTORE',data:snapshot}),200);
   assert.deepEqual(await (await fresh.request('backup')).json(),sample);
 });
-test('two workspace admins bind independently, share records and cannot exchange tickets',async()=>{
+for(const email of ['second@example.org','third@example.org'])
+test(`admin ${email} binds independently, shares records and cannot exchange tickets`,async()=>{
   const {request,ticket,read}=setup();
   await read();
-  const second={'oai-authenticated-user-id':'user2','oai-authenticated-user-email':'t114598016@ntut.org.tw'};
+  const second={'oai-authenticated-user-id':'user2','oai-authenticated-user-email':email};
   assert.equal((await request('workspace','GET',undefined,second)).status,200);
   const send=await ticket('annotators',person,'POST',crypto.randomUUID(),second);
-  assert.equal((await send(undefined,{'oai-authenticated-user-id':'user1','oai-authenticated-user-email':'920418jimmy@gmail.com'})).status,403);
+  assert.equal((await send(undefined,{'oai-authenticated-user-id':'user1','oai-authenticated-user-email':'owner@example.org'})).status,403);
   assert.equal((await send()).status,200);
   assert.equal((await read()).people.length,1);
   assert.equal((await request('workspace','GET',undefined,{...second,'oai-authenticated-user-id':'user3'})).status,403);

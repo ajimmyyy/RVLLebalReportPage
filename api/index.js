@@ -1,5 +1,5 @@
 import {catalog,checkpoint,digest,maxBytes,retrieve} from './backup.js';
-import {admins, ApiError, fail, mutate, keys, validateImport} from './store.js';
+import {parseAdmins, ApiError, fail, mutate, keys, validateImport} from './store.js';
 
 const headers={
   'Cache-Control':'private, no-store, max-age=0',
@@ -30,7 +30,7 @@ async function read(req,max){
   }
 }
 const statement=(db,sql,...args)=>args.length?db.prepare(sql).bind(...args):db.prepare(sql);
-async function authorize(req,db,actor,email){
+async function authorize(req,db,actor,email,admins){
   const now=Date.now(),window=Math.floor(now/60000);
   const {hits}=await statement(db,`INSERT INTO limits VALUES(?,?,1)
     ON CONFLICT(bucket) DO UPDATE SET hits=hits+1 RETURNING hits`,actor+':'+window,(window+1)*60000).first();
@@ -80,12 +80,12 @@ function persistRows(writes,db,kind,rows){
   }
   flush();
 }
-async function api(req,db,actor,path,bucket,ctx,first){
+async function api(req,db,actor,path,bucket,ctx,first,admins){
   const {method}=req;
   if(method==='GET'&&path==='/api/backups')return json(await catalog(bucket));
   if(method==='GET'&&path==='/api/backup') {
     const key=req.headers.get('x-backup-key');
-    return json(key?await retrieve(bucket,key):(await snapshot(db)).data);
+    return json(key?await retrieve(bucket,key,admins):(await snapshot(db)).data);
   }
   if(method==='GET'&&path==='/api/workspace'){
     const {data,revision,restored}=await snapshot(db);
@@ -122,7 +122,7 @@ async function api(req,db,actor,path,bucket,ctx,first){
   if(restore){
     keys(body,['revision','data','confirm']);
     if(body.confirm!=='RESTORE'||body.revision!==revision)fail(409,'資料已更新，請重新預覽');
-    validateImport(body.data,true);
+    validateImport(body.data,admins,true);
     data=body.data;
     await checkpoint(bucket,state,'before-restore');
   }else{
@@ -130,7 +130,7 @@ async function api(req,db,actor,path,bucket,ctx,first){
       const seen=Number(req.headers.get('x-workspace-revision'));
       if(!Number.isSafeInteger(seen)||seen<restored||seen>revision)fail(409,'工作空間已還原，請重新整理');
     }
-    mutate(data,method,path,body,revision);
+    mutate(data,method,path,body,revision,admins);
   }
   // Bound every committed workspace so a downloaded snapshot remains restorable.
   if(new TextEncoder().encode(JSON.stringify(data)).length>maxBytes)fail(413,'工作空間超過 8 MiB，請先封存資料');
@@ -164,21 +164,22 @@ async function api(req,db,actor,path,bucket,ctx,first){
   return null;
 }
 export default {
-  async fetch(req,{DB,BUCKET},ctx){
+  async fetch(req,{DB,BUCKET,ADMIN_EMAILS},ctx){
     const url=new URL(req.url),path=url.pathname;
     if(!path.startsWith('/api/')){
       const types={'/':'text/html','/main.js':'text/javascript','/main.css':'text/css'};
       if(req.method!=='GET'||!Object.hasOwn(types,path))return json({error:'找不到資源'},404);
       return new Response(SITE_ASSETS[path],{headers:{...headers,'Content-Type':types[path]+'; charset=utf-8'}});
     }
+    const admins=parseAdmins(ADMIN_EMAILS);
     const email=req.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
     const id=req.headers.get('oai-authenticated-user-id');
     const actor=await digest(id?'user:'+id:'anonymous:'+(req.headers.get('cf-connecting-ip')||''));
     let response;
     try{
-      const first=await authorize(req,DB,actor,email);
+      const first=await authorize(req,DB,actor,email,admins);
       if(url.search)fail(400,'不支援查詢參數');
-      response=await api(req,DB,actor,path,BUCKET,ctx,first);
+      response=await api(req,DB,actor,path,BUCKET,ctx,first,admins);
       if(!response)return json({ok:true});
     }catch(error){
       response=error instanceof ApiError?json({error:error.message},error.status):json({error:'服務暫時無法使用'},500);

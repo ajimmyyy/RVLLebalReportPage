@@ -1,4 +1,7 @@
-export const admins = new Set(['920418jimmy@gmail.com','t114598016@ntut.org.tw']);
+export function parseAdmins(value){
+  if(typeof value!=='string')return new Set();
+  return new Set(value.split(/[,\r\n]/).map(s=>s.trim().toLowerCase()).filter(Boolean));
+}
 export class ApiError extends Error {
   constructor(status,message){super(message);this.status=status;}
 }
@@ -36,7 +39,7 @@ function validTimeEntries(value) {
   return Number.isSafeInteger(total);
 }
 
-function validatePerson(p){
+function validatePerson(p,admins){
   check(text(p.name)&&text(p.student_number)&&text(p.email)&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email));
   check(typeof p.enabled==='boolean'&&!admins.has(p.email.toLowerCase()),'管理員不能列為標註人員');
 }
@@ -56,7 +59,7 @@ function validateTask(t){
 function unique(rows,key){
   if(new Set(rows.map(key)).size!==rows.length)fail(409,'識別欄位重複');
 }
-export function validateImport(data,allowEmpty=false){
+export function validateImport(data,admins,allowEmpty=false){
   keys(data,['tasks','people']);
   const meta=['id','version','created_at','updated_at'];
   for(const kind of ['people','tasks']){
@@ -65,7 +68,7 @@ export function validateImport(data,allowEmpty=false){
     for(const row of rows){
       keys(row,[...meta,...(kind==='people'?personFields:[...taskFields,'status','paid_at','paid_rate','returned_on'])]);
       check(validId(row.id)&&validId(row.version)&&timestamp(row.created_at)&&timestamp(row.updated_at));
-      if(kind==='people')validatePerson(row);
+      if(kind==='people')validatePerson(row,admins);
       else validateTask(row);
     }
     unique(rows,r=>r.id);
@@ -91,11 +94,11 @@ function payroll(data,body,now){
     Object.assign(t,{paid_rate:pay?body.rate:null,paid_at:pay?now:null,version:String(+t.version+1),updated_at:now});
   }
 }
-export function mutate(data,method,path,body,revision){
+export function mutate(data,method,path,body,revision,admins){
   const now=new Date().toISOString();
   if(method==='POST'&&path==='/api/import'){
     if(revision)fail(409,'只能匯入全新工作空間');
-    validateImport(body);
+    validateImport(body,admins);
     Object.assign(data,body);
     return;
   }
@@ -152,7 +155,7 @@ export function mutate(data,method,path,body,revision){
   const row={...defaults,created_at:now,...previous,...fields,updated_at:now,
     id:id??String(revision+1),version:id?String(+version+1):"1"};
   check(validId(row.id)&&validId(row.version));
-  if(task)validateTask(row);else validatePerson(row);
+  if(task)validateTask(row);else validatePerson(row,admins);
   if(previous)Object.assign(previous,row);else rows.push(row);
   unique(rows,task?t=>JSON.stringify([t.batch,t.rank]):p=>p.student_number);
 }
