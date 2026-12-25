@@ -1,6 +1,25 @@
 # RVLLebalReportPage
 
-區域網路標註工作管理網站，供三位管理員共同管理資料批次、標註人員及工作進度。
+本分支同時保留 ChatGPT Sites 版和原本的內網 Docker 版。
+
+## ChatGPT Sites
+
+直接在 [sites/](sites/) 修改網站。頁面在 `sites/app/`，API 驗證與資料規則在 `sites/db/`，D1 結構變更在 `sites/drizzle/`。這些檔案由本專案直接追蹤。請勿在 `sites/` 內另建 Git 儲存庫。
+
+使用 Node.js 22.13 以上版本，在專案根目錄執行下列指令。
+
+```sh
+cd sites
+npm run install:ci
+node db/service.test.js
+npm run build
+```
+
+Git 提交和 Sites 發布是兩個步驟。發布時使用獨立的 Sites 部署工作區，先核對線上版本，再同步本分支已提交的 `sites/` 內容，包含刪除的檔案。不要同步外層的 Docker 設定、秘密或本機資料。詳見 [Sites 建置說明](sites/README.md) 和 [搬移與回復計畫](docs/Sites搬移計畫.md)。
+
+## 內網 Docker 版
+
+下方文件適用於原本的 `web/`、`api/` 和 PostgreSQL。
 
 ## 專案文件
 
