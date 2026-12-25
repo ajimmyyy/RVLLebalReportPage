@@ -35,6 +35,9 @@ export function Editor({offline,editor,data,counts,onClose,save,saving}:{offline
   const person=editor.kind==='people'?editor.row:null;
   const [stage,setStage]=useState<Status>(editor.kind==='tasks'?(editor.target??task?.status??'backlog'):'backlog');
   const [check,setCheck]=useState(editor.kind==='tasks'?(editor.check??task?.check_status??checks[0]):checks[0]);
+  const [assignee,setAssignee]=useState(editor.kind==='tasks'?(editor.person??task?.annotator_id??''):'');
+  const [startDraft,setStartDraft]=useState<string|null>(null);
+  const assigning=assignee && assignee!==task?.annotator_id && (stage==='active'||stage==='backlog');
   const [completed,setCompleted]=useState(task?.completed_at??(stage==='done'?today():''));
   const [durationDraft,setDuration]=useState<ReturnType<typeof durationParts>|null>(null);
   const initialReviewDuration=durationParts(task?.review_hours);
@@ -100,6 +103,7 @@ export function Editor({offline,editor,data,counts,onClose,save,saving}:{offline
     if(editor.row){
       const previous=editor.row as unknown as Record<string,unknown>;
       for(const key of Object.keys(values)){
+        if(key==='started_at'&&assigning&&startDraft!==null)continue;
         if(inheritsReview&&(key==='total_hours'||key==='total_time_entries'))continue;
         if(values[key]===previous[key]||(key==='total_hours'&&values[key]!=null&&previous[key]!=null&&Number(values[key])===Number(previous[key]))
           ||(key.endsWith('_time_entries')&&JSON.stringify(values[key])===JSON.stringify(previous[key])))delete values[key];
@@ -124,7 +128,7 @@ export function Editor({offline,editor,data,counts,onClose,save,saving}:{offline
     const basic=<><Field label="資料批次 *" name="batch" defaultValue={task?.batch} required maxLength={100}/>
       <Field label="Rank *（三位數）" name="rank" defaultValue={task?.rank??'001'} inputMode="numeric" pattern="[0-9]{3}" maxLength={3} required/>{quantity}</>;
     const assignment=<label className="field">指派標註人員
-      <PersonSelect name="annotator_id" defaultValue={editor.person??task?.annotator_id??''}
+      <PersonSelect name="annotator_id" value={assignee} onChange={event=>setAssignee(event.target.value)}
         people={data.people} counts={counts} current={task?.annotator_id}/>
     </label>;
     const deadline=<Field label="Deadline" name="deadline" type="date" defaultValue={task?.deadline??''} required={stage==='active'}/>;
@@ -170,13 +174,14 @@ export function Editor({offline,editor,data,counts,onClose,save,saving}:{offline
       <Select label="工作狀態" name="status" value={stage} items={statusOptions} onChange={value=>{
         setStage(value as Status);if(value==='done'&&!completed)setCompleted(today());
       }}/>{assignment}{deadline}
-      <Field label="開始標註日期" name="started_at" type="date" defaultValue={task?.started_at??''}/>
+      <Field label="開始標註日期" name="started_at" type="date" value={startDraft??(assigning?today():task?.started_at??'')}
+        onChange={event=>setStartDraft(event.target.value)}/>
       <h3 className="form-section">檢查</h3>{review}{stage==='review'&&stageDuration}
       <h3 className="form-section">完成紀錄</h3>{completion}
       {task&&<div className="field full audit-details">紀錄資訊<small>創建時間：{dateTime(task.created_at)}<br/>最後修改時間：{dateTime(task.updated_at)}</small></div>}
     </>:!task?<>{basic}{assignment}{deadline}</>:<>
       <div className="field full task-context"><strong>{task.batch} · Rank {task.rank}</strong><small>{statuses[stage]} · {task.quantity} obj · {personName(data.people,task.annotator_id)}</small></div>
-      {stage==='backlog'&&(editor.target?<div className="field full">撤回後將清除指派人員與 Deadline。</div>:<>{assignment}{deadline}</>)}
+      {stage==='backlog'&&(editor.target?<div className="field full">撤回後將清除指派人員、開始標註日期與 Deadline。</div>:<>{assignment}{deadline}</>)}
       {stage==='active'&&<>{!task.annotator_id&&assignment}{deadline}</>}
       {stage==='review'&&<>{review}{quantity}{stageDuration}</>}
       {stage==='done'&&<>{quantity}{completion}</>}

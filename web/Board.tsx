@@ -48,7 +48,7 @@ export function Board({data,tasks,counts,overall,members,edit,change}:{data:Snap
           {status==='active'&&<div className="card-bottom">
             <span>標注時間{overdue(task)&&<small className="deadline-warning">逾期</small>}</span>
             <button className="annotation-dates" onClick={open} aria-label={`開始 ${task.started_at??'未設定'}，截止 ${task.deadline??'未設定'}，編輯標注時間`}>
-              <span className="date-chip" title="首次標註日期">{task.started_at??'未設定'}</span>
+              <span className="date-chip" title="本次指派的開始標註日期">{task.started_at??'未設定'}</span>
               <span className="date-separator">～</span>
               <span className={'date-chip'+(overdue(task)?' overdue':'')} title="標註截止日期">{task.deadline??'未設定'}</span>
             </button>

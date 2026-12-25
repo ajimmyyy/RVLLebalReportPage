@@ -209,3 +209,26 @@ test('two workspace admins bind independently, share records and cannot exchange
   assert.equal((await read()).people.length,1);
   assert.equal((await request('workspace','GET',undefined,{...second,'oai-authenticated-user-id':'user3'})).status,403);
 });
+
+test('assignment dates follow the current annotator and survive review returns',async()=>{
+  const {write,read}=setup();
+  const old='2025-12-12', deadline='2099-12-31';
+  const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+  const start=async()=>(await read()).tasks[0].started_at;
+  assert.equal(await write('annotators',person),200);
+  assert.equal(await write('annotators',{...person,student_number:'X2',name:'New'}),200);
+  // Older backlog records may still contain a previous assignment date.
+  assert.equal(await write('tasks',{batch:'X',rank:'001',quantity:1,started_at:old}),200);
+  assert.equal(await write('tasks/3/transitions',{version:'1',status:'active',annotator_id:'2',deadline}),200);
+  assert.equal(await start(),today());
+  assert.equal(await write('tasks/3',{version:'2',started_at:old},'PATCH'),200);
+  assert.equal(await write('tasks/3/transitions',{version:'3',status:'review'}),200);
+  assert.equal(await write('tasks/3/transitions',{version:'4',status:'active'}),200);
+  assert.equal(await start(),old);
+  assert.equal(await write('tasks/3',{version:'5',annotator_id:'1'},'PATCH'),200);
+  assert.equal(await start(),today());
+  assert.equal(await write('tasks/3/transitions',{version:'6',status:'backlog'}),200);
+  assert.equal(await start(),null);
+  assert.equal(await write('tasks/3',{version:'7',annotator_id:'2',deadline,started_at:old},'PATCH'),200);
+  assert.equal(await start(),old);
+});

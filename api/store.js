@@ -129,8 +129,9 @@ export function mutate(data,method,path,body,revision){
       if(('review_hours' in fields||'review_time_entries' in fields)&&to!=='review') fail(422,'僅檢查中的工作可修改階段用時');
       if(to!==from) fields.status=to;
       if(fields.check_status && fields.check_status!=='完成檢查')fields.check_result=null;
-      if(to==='active' && !(fields.started_at??previous?.started_at)) fields.started_at=todayInTaipei();
-      if(to==='backlog' && from==='active') Object.assign(fields,{annotator_id:null,deadline:null});
+      const newAssignment=fields.annotator_id && fields.annotator_id!==previous?.annotator_id;
+      if(to==='active' && (newAssignment || !previous?.started_at)) fields.started_at??=todayInTaipei();
+      if(to==='backlog' && from==='active') Object.assign(fields,{annotator_id:null,started_at:null,deadline:null});
       if(to==='review' && from==='active') Object.assign(fields,{check_status:'未檢查',check_result:null});
       if(to==='done' && from!=='done'){
         if(!('total_hours' in fields)&&previous.review_hours!=null)fields.total_hours=previous.review_hours;
@@ -142,7 +143,7 @@ export function mutate(data,method,path,body,revision){
       }
       if(from==='done' && to!=='done') fields.completed_at=null;
     if(to==='active'&&from!==to)fields.returned_on=from==='review'?todayInTaipei():null;
-    if(fields.annotator_id&&fields.annotator_id!==previous?.annotator_id)
+    if(newAssignment)
       check(data.people.some(p=>p.id===fields.annotator_id&&p.enabled),'請選擇啟用中的人員');
   }
   const defaults=task?{annotator_id:null,status:'backlog',started_at:null,deadline:null,completed_at:null,
