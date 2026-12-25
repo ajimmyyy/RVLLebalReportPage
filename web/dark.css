@@ -161,6 +161,14 @@ tr[data-task-row],tr[data-person-row]{cursor:pointer}
 .task-card .card-select{padding:3px 5px;background:#202226;border-color:#50535a}
 .task-card :is(.card-quantity,.inline-label,.card-select,.card-bottom,.date-chip,.done-line){font-size:12px}
 .task-card :is(.card-bottom,.done-line){margin-top:4px;flex-wrap:wrap;gap:4px 8px}
+.task-card .card-bottom{container-type:inline-size}
+.card-bottom .deadline-warning{display:block;width:fit-content;margin-top:3px;padding:2px 5px}
+.annotation-dates{display:flex;align-items:center;gap:3px;margin-left:auto;background:none;border:0;padding:0;color:inherit;font:inherit}
+.annotation-dates .date-chip{font-variant-numeric:tabular-nums;white-space:nowrap;padding:4px}
+@container (max-width:240px){
+  .annotation-dates{flex-direction:column;align-items:flex-end}
+  .date-separator{display:none}
+}
 @supports (appearance:base-select) and selector(::picker(select)){
   .person-select,.person-select::picker(select){appearance:base-select}
   .person-select::picker(select){
